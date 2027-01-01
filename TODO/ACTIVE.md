@@ -74,6 +74,28 @@ next gains are smaller. Known weakness: the cache is on the stack at about
 320 bytes a state (7 KB for JSON); a grammar of C99's size wants it in the
 workspace instead.
 
+Found 2027-01-01, measuring decision 37 before C99 (Clang 17, laptop; scratch in
+`build/check_cost`). The proxy is n copies of JSON's states, joined by a link
+arm, each Value also holding C99's 37 keywords as one key set:
+
+- Steps needed, by bisection to 1%: 1 copy (23 states) 358,581; 2 copies
+  728,607; 3 copies 1,121,520; 4 copies (79 states) 1,541,137. Clang's default
+  is 1,048,576, so the grammar fails at 3 to 4 copies. The growth is linear,
+  about 380,000 steps a copy.
+- At 2 copies, by taking the checks out one at a time: building the tables
+  about 349,000 (48%; the keyword sets about 130,000 of it); check_reversible
+  187,000; flow 99,000; check_balance 53,000; check_progress 38,000;
+  check_reached and check_kinds about 0.
+- A C99 grammar of about 200 states would need about 3.5 to 4 million steps in
+  one evaluation. The proxy is not C99: it has more patterns per state than C
+  will, and its copies are less intertwined than C's expression states.
+- Clang's limit is per constant evaluation (checked in `budget.cpp`): two
+  600,000-step evaluations compile apart and fail together. Splitting the
+  table building and each check into evaluations of their own, per state where
+  one grows with the grammar, would keep every consumer within the defaults.
+- GCC is not measured: there is none on the laptop. Its limits differ (an
+  operations limit per evaluation, and a limit on the iterations of one loop).
+
 Next, in order:
 0. After the plugins (decision 45): design tree editing.
 1. The other plugins (decision 44): C99, JavaScript, YAML. Speed work waits.
