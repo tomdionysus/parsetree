@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 32.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 33.
 
 Step 0, the scaffold, is done and committed on `develop` (not pushed): 7 tests
 pass, `tools/ci.sh check` and `tools/ci.sh package` pass on the laptop, and every
@@ -29,6 +29,13 @@ Pushed, on the maintainer's order: the repository is public on GitHub as
 test data commit. The first hosted CI run, started by that push, passed in all
 nine jobs (see `COMPLETED.md`). The history was then rewritten and pushed again,
 on the maintainer's order, to take one project's files out of every commit.
+The hosting service may still serve the old commits to someone who has their
+numbers, until it collects them; only its support can hurry that, and nobody has
+been asked to.
+
+The Dependabot pull request (codecov-action 7.1.1 to 7.2.0) was closed by the
+rewrite and its branch, which held the old history, deleted. The same one-line
+change is committed on `develop` instead (decision 33).
 
 **Next:** step 1 waits on the maintainer having read the design and saying go
 (asked again after the push; the answer was to wait).
@@ -128,6 +135,12 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
 
 32. The GitHub repository is public from the start. (The maintainer, asked
     whether to create it private or public.)
+
+33. The codecov-action bump to 7.2.0 is applied by hand, not by merging the
+    Dependabot pull request: its branch was built on the history that was erased,
+    and merging it would have brought that history back. The pinned commit was
+    checked against the action's v7.2.0 tag. (The maintainer said to merge it;
+    this is that change by the only safe route.)
 
 The header block, on every source file:
 
