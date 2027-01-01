@@ -22,6 +22,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "parsetree/core.h"
@@ -706,6 +707,88 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
   st.skip.any = !S::skip.empty();
 }
 
+// Decision 46: each state is built in a constant evaluation of its own, into a piece that holds only its
+// own slices of the machine's tables. A slice keeps its place in the whole table, so add_state writes
+// through the same indices it would in the machine, and the join copies each slice into place.
+template <class T, std::size_t N>
+struct Slice {
+  std::uint32_t base = 0;
+  std::array<T, N> items{};
+  static constexpr std::size_t size() { return N; }
+  constexpr T& operator[](std::uint32_t i) { return items[i - base]; }
+  constexpr const T& operator[](std::uint32_t i) const { return items[i - base]; }
+};
+
+template <class S>
+inline constexpr Cursor sizes_of{outcomes_of<S>(),
+                                 static_cast<std::uint32_t>(RuleTraits<RuleOf<S>>::actions),
+                                 static_cast<std::uint32_t>(chars_of<S>()),
+                                 static_cast<std::uint32_t>(trie_of<S>()),
+                                 static_cast<std::uint32_t>(RuleTraits<RuleOf<S>>::keys),
+                                 0,
+                                 static_cast<std::uint32_t>(patterns_of<S>())};
+
+// Packs over the states are expanded into arrays, never folded: a fold nests once per state, and compilers
+// limit the nesting (Clang to 256 by default).
+template <class... States>
+inline constexpr std::array<Cursor, sizeof...(States)> all_sizes{sizes_of<States>...};
+
+// Where the state at index I begins in each table, or with I the state count, each table's size: the sums
+// of the sizes of the states before it.
+template <std::uint32_t I, class... States>
+constexpr Cursor base_of() {
+  Cursor c{};
+  for (std::uint32_t i = 0; i < I; ++i) {
+    const Cursor& n = all_sizes<States...>[i];
+    c.transition += n.transition;
+    c.action += n.action;
+    c.chars += n.chars;
+    c.trie += n.trie;
+    c.key += n.key;
+    c.pattern += n.pattern;
+  }
+  return c;
+}
+
+template <class S>
+struct Piece {
+  static constexpr Cursor n = sizes_of<S>;
+  std::uint32_t registers = 0;
+  std::uint32_t trie_used = 0;  // of the n.trie nodes the keys may need, those they do
+  Slice<StateEntry, 1> states{};
+  Slice<Transition, n.transition> transitions{};
+  Slice<Action, n.action> actions{};
+  Slice<char, n.chars> chars{};
+  Slice<TrieNode, n.trie> trie{};
+  Slice<Key, n.key> keys{};
+  Slice<std::uint16_t, n.pattern> patterns{};
+};
+
+template <class S, std::uint32_t I, class... States>
+struct Built {
+  static constexpr Cursor base = base_of<I, States...>();
+  static constexpr Piece<S> build() {
+    Piece<S> p{};
+    p.states.base = I;
+    p.transitions.base = base.transition;
+    p.actions.base = base.action;
+    p.chars.base = base.chars;
+    p.trie.base = base.trie;
+    p.keys.base = base.key;
+    p.patterns.base = base.pattern;
+    Cursor at = base;
+    add_state<S, States...>(p, at, I);
+    p.trie_used = at.trie - base.trie;
+    return p;
+  }
+  static constexpr Piece<S> piece = build();
+};
+
+template <class A, class T, std::size_t N>
+constexpr void place(A& to, const Slice<T, N>& from) {
+  for (std::uint32_t j = 0; j < N; ++j) to[from.base + j] = from.items[j];
+}
+
 // ---------------------------------------------------------------------------------------------------
 // What may lie ahead of the cursor, as the grammar alone tells it: the next byte is one of a set, or the
 // input is at its end. The checks and the writer read the same rules, so the writer only ever weighs
@@ -903,45 +986,64 @@ struct Flow {
   }
 };
 
-// Every state's entry and return targets, to a fixpoint from the entry state.
+// Every state's entry and return targets, to a fixpoint from the entry state. A state is looked at again
+// only when what may lie ahead of it, or where it may return to, has grown. The work is done in sweeps,
+// each its own constant evaluation (decision 46) and each looking at no more than a set number of states,
+// resuming the round of the states where the last left off. The least fixpoint does not depend on the order
+// the states are looked at in.
 template <class M>
-constexpr Flow<M> flow(const M& m) {
+struct FlowRun {
   Flow<M> f{};
-  f.in[0] = anything;
-  f.add_ret(0, M::state_count);
-  // A state is looked at again only when what may lie ahead of it, or where it may return to, has grown.
   std::array<bool, M::state_count> dirty{};
-  dirty[0] = true;
-  for (bool any = true; any;) {
-    any = false;
-    for (std::uint32_t s = 0; s < M::state_count; ++s) {
-      if (!dirty[s]) continue;
-      dirty[s] = false;
-      const StateEntry& st = m.states[s];
-      const Ahead a = after_skip(m, st.skip, f.in[s]);
-      auto grew = [&](std::uint32_t to, bool g) {
-        if (g) dirty[to] = true, any = any || to <= s;
-      };
-      for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
-        Ahead c{};
-        if (!step(m, st, o, a, c)) continue;
-        const Transition& t = m.transitions[st.outcomes + o];
-        if (t.move == MoveKind::go) {
-          grew(t.target, f.enter(t.target, c));
-          grew(t.target, f.add_rets(t.target, s));
-        } else if (t.move == MoveKind::call) {
-          grew(t.target, f.enter(t.target, c));
-          grew(t.target, f.add_ret(t.target, t.resume));
-          grew(t.resume, f.add_rets(t.resume, s));
-        } else if (t.move == MoveKind::ret) {
-          for (std::uint32_t r = 0; r < M::state_count; ++r) {
-            if (f.ret_to(s, r)) grew(r, f.enter(r, c));
-          }
+  std::uint32_t next = 0;  // where the next sweep resumes
+  bool done = false;
+};
+
+template <class M>
+constexpr FlowRun<M> flow_start() {
+  FlowRun<M> r{};
+  r.f.in[0] = anything;
+  r.f.add_ret(0, M::state_count);
+  r.dirty[0] = true;
+  return r;
+}
+
+// Looks at up to visits dirty states, from r.next on, round the states.
+template <class M>
+constexpr FlowRun<M> flow_sweep(const M& m, FlowRun<M> r, std::uint32_t visits) {
+  Flow<M>& f = r.f;
+  for (std::uint32_t seen = 0, s = r.next; visits > 0 && seen < M::state_count; ++seen, s = s + 1 == M::state_count ? 0 : s + 1) {
+    r.next = s + 1 == M::state_count ? 0 : s + 1;
+    if (!r.dirty[s]) continue;
+    seen = 0;
+    --visits;
+    r.dirty[s] = false;
+    const StateEntry& st = m.states[s];
+    const Ahead a = after_skip(m, st.skip, f.in[s]);
+    auto grew = [&](std::uint32_t to, bool g) {
+      if (g) r.dirty[to] = true;
+    };
+    for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+      Ahead c{};
+      if (!step(m, st, o, a, c)) continue;
+      const Transition& t = m.transitions[st.outcomes + o];
+      if (t.move == MoveKind::go) {
+        grew(t.target, f.enter(t.target, c));
+        grew(t.target, f.add_rets(t.target, s));
+      } else if (t.move == MoveKind::call) {
+        grew(t.target, f.enter(t.target, c));
+        grew(t.target, f.add_ret(t.target, t.resume));
+        grew(t.resume, f.add_rets(t.resume, s));
+      } else if (t.move == MoveKind::ret) {
+        for (std::uint32_t q = 0; q < M::state_count; ++q) {
+          if (f.ret_to(s, q)) grew(q, f.enter(q, c));
         }
       }
     }
   }
-  return f;
+  r.done = true;
+  for (const bool d : r.dirty) r.done = r.done && !d;
+  return r;
 }
 
 // The tree events a path can begin with: each open or leaf by the first action of its kind and argument,
@@ -1116,10 +1218,11 @@ constexpr bool one_choice(const M& m, const StateEntry& st, std::uint32_t o, std
   return true;
 }
 
+// One state's part; each state's is its own constant evaluation (decision 46).
 template <class M>
-constexpr void check_reversible(const M& m, const Flow<M>& f) {
-  for (std::uint32_t s = 0; s < M::state_count; ++s) {
-    if (f.in[s].impossible()) continue;
+constexpr void check_reversible(const M& m, const Flow<M>& f, std::uint32_t s) {
+  {
+    if (f.in[s].impossible()) return;
     const StateEntry& st = m.states[s];
     const Ahead a = after_skip(m, st.skip, f.in[s]);
     const std::uint32_t fallback = no_match_outcome<M>(st);
@@ -1285,9 +1388,11 @@ constexpr void check_balance(const M& m, const Flow<M>& f) {
   std::array<std::int64_t, N> back{};
   back.fill(never);
   std::uint32_t unsettled = none;
+  // A state's low and back come from its targets', which a grammar mostly lists after it: the states are
+  // swept last first, so that most of them settle in few rounds. The fixpoint does not depend on the order.
   for (std::uint32_t r = 0; r <= rounds; ++r) {
     unsettled = none;
-    for (std::uint32_t s = 0; s < N; ++s) {
+    for (std::uint32_t s = N; s-- > 0;) {
       const StateEntry& st = m.states[s];
       for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
         const Effect& e = effects[st.outcomes + o];
@@ -1314,13 +1419,18 @@ constexpr void check_balance(const M& m, const Flow<M>& f) {
     if (unsettled == none) break;
   }
   if (unsettled != none) close_with_nothing_open(unsettled, none);
+  // The depth each state is entered at; a state is looked at again only when its depth has fallen. A
+  // depth only falls, so a close checked at each fall is checked at the lowest depth too.
   std::array<std::int64_t, N> at{};
+  std::array<bool, N> fell{};
   at.fill(never);
   at[0] = 0;
+  fell[0] = true;
   for (std::uint32_t r = 0; r <= rounds; ++r) {
     unsettled = none;
     for (std::uint32_t s = 0; s < N; ++s) {
-      if (at[s] == never) continue;
+      if (!fell[s]) continue;
+      fell[s] = false;
       const StateEntry& st = m.states[s];
       for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
         const Effect& e = effects[st.outcomes + o];
@@ -1328,7 +1438,7 @@ constexpr void check_balance(const M& m, const Flow<M>& f) {
         const Transition& t = m.transitions[st.outcomes + o];
         if (at[s] + e.lowest < 0) close_with_nothing_open(s, o);
         auto lower = [&](std::uint32_t to, std::int64_t d) {
-          if (d < at[to]) at[to] = d, unsettled = to;
+          if (d < at[to]) at[to] = d, fell[to] = true, unsettled = to;
         };
         if (t.move == MoveKind::go || t.move == MoveKind::call) lower(t.target, at[s] + e.net);
         if (t.move == MoveKind::call && back[t.target] != never) lower(t.resume, at[s] + e.net + back[t.target]);
@@ -1359,23 +1469,77 @@ constexpr void check_kinds(const M& m) {
 template <class Kind, class... States>
 struct Compiled {
   static constexpr std::size_t kind_count = KindNames<Kind>::names.size();
-  using M = Machine<sizeof...(States), (outcomes_of<States>() + ...), (RuleTraits<RuleOf<States>>::actions + ... + 0), (chars_of<States>() + ... + 0),
-                    (trie_of<States>() + ... + 0), (RuleTraits<RuleOf<States>>::keys + ... + 0), (patterns_of<States>() + ... + 0)>;
+  static constexpr Cursor total = base_of<sizeof...(States), States...>();
+  using M = Machine<sizeof...(States), total.transition, total.action, total.chars, total.trie, total.key, total.pattern>;
 
+  // Joins the piece of state I. The tries are packed end to end, at trie_at, as the nodes are used; the
+  // nodes the keys share leave the rest of the table free at its end.
+  template <std::uint32_t I, class S>
+  static constexpr void join(M& m, std::uint32_t& trie_at) {
+    constexpr const Piece<S>& p = Built<S, I, States...>::piece;
+    const std::uint32_t shift = p.trie.base - trie_at;
+    auto moved = [&](std::uint32_t n) { return n == none ? none : n - shift; };
+    m.states[I] = p.states.items[0];
+    m.states[I].trie = moved(m.states[I].trie);
+    for (std::uint32_t j = 0; j < p.trie_used; ++j) {
+      TrieNode t = p.trie.items[j];
+      t.lo = moved(t.lo);
+      t.eq = moved(t.eq);
+      t.hi = moved(t.hi);
+      m.trie[trie_at + j] = t;
+    }
+    trie_at += p.trie_used;
+    place(m.transitions, p.transitions);
+    place(m.actions, p.actions);
+    place(m.chars, p.chars);
+    place(m.keys, p.keys);
+    place(m.patterns, p.patterns);
+    if (p.registers > m.registers) m.registers = p.registers;
+  }
   static constexpr M build() {
     M m{};
-    Cursor at{};
-    std::uint32_t index = 0;
-    ((add_state<States, States...>(m, at, index), ++index), ...);
+    std::uint32_t trie_at = 0;
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+      // A braced list is evaluated in order, so the tries are packed in the order of the states.
+      [[maybe_unused]] const std::array<bool, sizeof...(I)> joined{(join<static_cast<std::uint32_t>(I), States>(m, trie_at), true)...};
+    }(std::index_sequence_for<States...>{});
     return m;
   }
   static constexpr M machine = build();
-  static constexpr Flow<M> flowed = flow(machine);
+  // The flow, in sweeps of up to visits states each; the last sweep leaves no state dirty.
+  static constexpr std::uint32_t visits = 48;
+  template <std::uint32_t K>
+  static constexpr FlowRun<M> sweep() {
+    if constexpr (K == 0) {
+      return flow_sweep(machine, flow_start<M>(), visits);
+    } else {
+      return flow_sweep(machine, sweeps<K - 1>, visits);
+    }
+  }
+  template <std::uint32_t K>
+  static constexpr FlowRun<M> sweeps = sweep<K>();
+  template <std::uint32_t K>
+  static constexpr const Flow<M>& settle() {
+    if constexpr (sweeps<K>.done) {
+      return sweeps<K>.f;
+    } else {
+      return settle<K + 1>();
+    }
+  }
+  static constexpr Flow<M> flowed = settle<0>();
   static constexpr bool kinds = (check_kinds<kind_count>(machine), true);
   static constexpr bool reached = (check_reached(flowed), true);
   static constexpr bool progress = (check_progress(machine, flowed), true);
   static constexpr bool balance = (check_balance(machine, flowed), true);
-  static constexpr bool reversible = (check_reversible(machine, flowed), true);
+  template <std::uint32_t S>
+  static constexpr bool reversible_at = (check_reversible(machine, flowed, S), true);
+  static constexpr bool reversible = []<std::size_t... I>(std::index_sequence<I...>) {
+    constexpr std::array<bool, sizeof...(I)> each{reversible_at<static_cast<std::uint32_t>(I)>...};
+    for (const bool b : each) {
+      if (!b) return false;
+    }
+    return true;
+  }(std::index_sequence_for<States...>{});
 };
 
 }  // namespace detail

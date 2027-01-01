@@ -120,3 +120,35 @@ checks and returns the machine. On the `build/check_cost` proxy, the largest
 evaluation (the build) takes 174,522 Clang steps at 1 copy, 349,044 at 2 and
 701,904 at 4, where the single evaluation took 358,581, 728,607 and 1,541,137.
 Gates: 62/62 tests; the compile-time checks reject each of 8 faults.
+
+## Decision 46, step 2: each part that grows with the grammar split further
+
+In `grammar.h` detail, all general (decision 43):
+- The build: each state is built into a `Piece`, its own evaluation
+  (`Built<S, I, States...>`), holding only its slices of the tables; a `Slice`
+  keeps its place in the whole table, so `add_state` and `build_trie` are
+  unchanged. The join copies the slices in and packs the tries end to end,
+  moving their node indices, as the single build did.
+- The flow: worked in sweeps (`FlowRun`, `flow_sweep`), each its own
+  evaluation, each looking at up to 48 dirty states from where the last left
+  off; the least fixpoint does not depend on the order. 4 sweeps at 79 states,
+  13 at 307, far from the template depth limits.
+- check_reversible: one evaluation per state (`reversible_at<S>`).
+- check_balance: the low and back fixpoint sweeps the states last first (2
+  rounds on the proxy); the depth fixpoint looks again only at the states whose
+  depth fell, where it swept every transition once a round, one round per
+  proxy copy (the cost grew with the square of the grammar).
+- Packs over the states are expanded into arrays, never folded: Clang limits a
+  fold's nesting to 256, so the single-evaluation header could not build 269
+  states at any step limit.
+
+Measured on the `build/check_cost` proxy (Clang 17, laptop), the largest
+evaluation: 112,533 steps at 23 and at 79 states (one state's piece); at 269
+states 475,137 to 491,520 before the balance change; at 307 states 573,441 to
+589,824 before it and 385,025 to 393,216 after, check_balance's. The machines
+of JSON and of the 79-state proxy are byte for byte those of the single
+evaluation. Compile time, `-fsyntax-only`: the 79-state proxy 9.8 and 10.1 s
+against 11.4 and 12.0 s; JSON 3.74 to 4.10 s against 3.56 to 3.60 s (three
+runs, about 5% slower); 307 states 42.5 s (one run).
+Gates: 62/62 tests; the compile-time checks reject each of 8 faults; format
+check; package check.

@@ -74,54 +74,16 @@ next gains are smaller. Known weakness: the cache is on the stack at about
 320 bytes a state (7 KB for JSON); a grammar of C99's size wants it in the
 workspace instead.
 
-Found 2027-01-01, measuring decision 37 before C99 (Clang 17, laptop; scratch in
-`build/check_cost`). The proxy is n copies of JSON's states, joined by a link
-arm, each Value also holding C99's 37 keywords as one key set:
-
-- Steps needed, by bisection to 1%: 1 copy (23 states) 358,581; 2 copies
-  728,607; 3 copies 1,121,520; 4 copies (79 states) 1,541,137. Clang's default
-  is 1,048,576, so the grammar fails at 3 to 4 copies. The growth is linear,
-  about 380,000 steps a copy.
-- At 2 copies, by taking the checks out one at a time: building the tables
-  about 349,000 (48%; the keyword sets about 130,000 of it); check_reversible
-  187,000; flow 99,000; check_balance 53,000; check_progress 38,000;
-  check_reached and check_kinds about 0.
-- A C99 grammar of about 200 states would need about 3.5 to 4 million steps in
-  one evaluation. The proxy is not C99: it has more patterns per state than C
-  will, and its copies are less intertwined than C's expression states.
-- Clang's limit is per constant evaluation (checked in `budget.cpp`): two
-  600,000-step evaluations compile apart and fail together. Splitting the
-  table building and each check into evaluations of their own, per state where
-  one grows with the grammar, would keep every consumer within the defaults.
-- GCC is not measured: there is none on the laptop. Its limits differ (an
-  operations limit per evaluation, and a limit on the iterations of one loop).
-
-**In progress (decision 46): split `grammar<>()` into separate constant
-evaluations.** Step 1 is done (`detail::Compiled` in `grammar.h`). The largest
-evaluation is now the build: 174,522 steps at 1 proxy copy, 349,044 at 2 and
-701,904 at 4, about 8,000 a state, so it would reach Clang's limit at about 125
-states. Copying the machine out costs nothing measurable. Step 2 comes next:
-build each state in an evaluation of its own. The slices of each state's
-tables start at offsets fixed by prefix sums of the per-state counts
-(`outcomes_of`, the actions, `chars_of`, `trie_of`, the keys, `patterns_of`),
-so a piece can hold only its own slices and the join can copy them in linear
-time. Read `add_state` and `build_trie` first. The approach:
-1. The build (`add_state` for each state, into `Machine` `m`), the flow, and
-   each check (`check_kinds`, `check_reached`, `check_progress`,
-   `check_balance`, `check_reversible`) each become a `static constexpr`
-   member of a class template on `<Kind, States...>`. Each member is then an
-   evaluation of its own, and `grammar<>()` returns the built machine once the
-   members exist. Measure whether copying the machine out costs many steps.
-2. Where a part grows with the grammar (the build, about 8,300 steps a state;
-   check_reversible, about 4,500; flow, about 2,400), split it further, per
-   state: for example a check instantiated per state index, or per-state trie
-   and DFA pieces built alone and then joined.
-3. The gate: the proxy in `build/check_cost` (`gen.py n json.h`, then
-   `bisect.sh g<n>.cpp`; `bisect2.sh inc g<n>.cpp` runs against a scratch
-   header copy) compiles at Clang's default with margin at 300 or more states.
-   Then measure GCC on the cluster. The compile-fail tests must still name each
-   reason, and the output of the check must not change.
-4. Then C99.
+**Decision 46, nearly done:** `grammar<>()` is split into separate constant
+evaluations (detail and figures in `TODO/COMPLETED.md`). On the
+`build/check_cost` proxy (n copies of JSON's states with C99's 37 keywords; 3
+states and 19 a copy), the largest evaluation at 307 states is 385,025 to
+393,216 Clang steps, 37% of the default 1,048,576; it is check_balance, and it
+grows about linearly. The machine is byte for byte what the single evaluation
+built (JSON and the 79-state proxy compared). Left to do: measure GCC on the
+cluster (its limits: operations per evaluation, iterations of one loop
+(262,144), template depth (900)) on the 79- and 307-state proxies and JSON,
+under the claim board, one core at nice 19. Then C99.
 
 Next, in order:
 0. After the plugins (decision 45): design tree editing.
@@ -129,13 +91,10 @@ Next, in order:
 2. Later, towards decision 42: the writer on the cluster, five runs a side; its
    cache into the workspace; then design section 10 (dispatch, trie layout,
    scanning), each general (decision 43) and kept only if measured to help.
-3. Before C99, measure the checks on a grammar of C99's size (decision 37).
-   `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 
 Nobody waits on this session. The maintainer has yet to read the design (step 1
 goes on meanwhile) and has set the speed target (decision 42). Argus
-0.2.0-rc.1 is connected; two faults were reported to its session (brief's
-"tests: none" for indirect tests, a grep hit with no scope label).
+0.2.0-rc.2 is connected and verified; a retest report was sent to its session.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
 and 7. Still here, as JSON detail:
@@ -282,7 +241,8 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     consumer of a plugin would have to pass the flag, and a build that fails in
     someone else's project is the worst place to learn it. Taken by the session,
     not the maintainer: open to reversal. The JSON check measures 100,000 to
-    250,000 steps of Clang's default 1,048,576.
+    250,000 steps of Clang's default 1,048,576. The maintainer chose to keep
+    it (decision 46), by splitting the work into separate evaluations.
 
 38. A plugin gives its kinds' names by specialising `parsetree::KindNames<Kind>`
     with `static constexpr std::array<std::string_view, N> names`. The Kinds
