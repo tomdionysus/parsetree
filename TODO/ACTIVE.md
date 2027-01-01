@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 44.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 45.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -75,6 +75,7 @@ next gains are smaller. Known weakness: the cache is on the stack at about
 workspace instead.
 
 Next, in order:
+0. After the plugins (decision 45): design tree editing.
 1. The other plugins (decision 44): C99, JavaScript, YAML. Speed work waits.
 2. Later, towards decision 42: the writer on the cluster, five runs a side; its
    cache into the workspace; then design section 10 (dispatch, trie layout,
@@ -285,6 +286,13 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
 44. Speed work is timeboxed: half an hour on the writer now, then on to the
     other plugins (C99, JavaScript, YAML); the rest of the tuning towards
     decision 42 comes later. The maintainer's ruling, 2027-01-01.
+
+45. Tree editing is designed after the C99, JavaScript and YAML plugins, so that
+    their trees inform it. What it must settle: nodes changed in place, not only
+    read through `const Node&`; text from outside the input buffer; and what the
+    writer writes, trivia included, for a changed tree. Today it is defined only
+    for an unchanged tree. (The maintainer, 2027-01-01, on the gap between the
+    stated aim of an editable tree and the read-only Tree.)
 
 The header block, on every source file:
 
