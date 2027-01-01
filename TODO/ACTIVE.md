@@ -24,18 +24,17 @@ Also committed: **the pattern state** (design section 5), in `pattern.h`:
 - JSON numbers are RFC 8259's pattern, and JSON's `Document` is a `take(0u)`;
 - decision 39 (outcomes that are one choice).
 
-Uncommitted, all gates passed: **JSON strings by RFC 8259** (decision 40),
-and **the conformance test**. `tools/ci.sh fetch` clones JSONTestSuite at
-1ef36fa into `build/fetched/`, and the test steps fetch first. The
-`Conformance.JsonTestSuite` test skips when the suite is missing. All 318 files
-pass: every `y_` file has no error node, every `n_` file has one or stops at a
-limit, and all that complete round trip. 54 of 54 pass. The checks now cost
-294,912 steps on JSON (from 151,552).
+Also committed: **JSON strings by RFC 8259** (decision 40), and **the
+conformance test** (4553918, 2964d77, CI green, with the suite run in all six
+test jobs). `tools/ci.sh fetch` clones JSONTestSuite at 1ef36fa into
+`build/fetched/`, and the test steps fetch first. All 318 files give what the
+suite requires, and each that completes round trips. The checks cost 294,912
+steps on JSON.
 
 Next, in order:
-1. Commit ("Check JSON strings by RFC 8259; run JSONTestSuite"), push and
-   watch CI. Then measure JSON's speed on the cluster, for the speed target
-   (decision 14).
+1. Measure JSON's speed on the cluster, for the speed target (decision 14): a
+   benchmark demo under `tools/` (a composition root), over the test data and
+   a large generated document, in MB/s, against a reference parser.
 2. Before C99, measure the checks on a grammar of C99's size (decision 37).
    `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 
