@@ -19,11 +19,11 @@ namespace parsetree {
 
 enum class Status : std::uint8_t { completed, stopped_at_limit };
 
-enum class Limit : std::uint8_t { none, return_depth, nodes };
+enum class Limit : std::uint8_t { no_limit, return_depth, nodes };
 
 struct Result {
   Status status = Status::completed;
-  Limit limit = Limit::none;
+  Limit limit = Limit::no_limit;
   // Where the parse ended: the cursor at stop, or where the limit was reached.
   std::uint32_t position = 0;
 

@@ -61,11 +61,11 @@ class Engine {
           workspace.returns(),
           0,
           workspace.limits().return_depth,
-          Limit::none,
+          Limit::no_limit,
           {}};
     std::uint32_t s = 0;
     while (s < N) s = table[s](c);
-    return Result{c.limit == Limit::none ? Status::completed : Status::stopped_at_limit, c.limit, c.cur};
+    return Result{c.limit == Limit::no_limit ? Status::completed : Status::stopped_at_limit, c.limit, c.cur};
   }
 
  private:
@@ -89,7 +89,7 @@ class Engine {
     } else {
       o = run_take<S>(c);
     }
-    return dispatch<st.outcomes>(c, o, std::make_index_sequence<st.outcome_count>{});
+    return dispatch<G.states[S].outcomes>(c, o, std::make_index_sequence<G.states[S].outcome_count>{});
   }
 
   template <std::uint32_t First, std::size_t... O>
@@ -272,7 +272,7 @@ class Engine {
   static std::uint32_t apply(Ctx& c) {
     constexpr const Transition& t = G.transitions[T];
     bool flushed = false;
-    if (!actions<T>(c, flushed, std::make_index_sequence<t.action_count>{})) return stop_state;
+    if (!actions<T>(c, flushed, std::make_index_sequence<G.transitions[T].action_count>{})) return stop_state;
     flush<T>(c, flushed);
     if constexpr (t.move == MoveKind::go) {
       return t.target;
