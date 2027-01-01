@@ -4,42 +4,70 @@
 
 2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 35.
 
-Step 0, the scaffold, is done and committed on `develop` (not pushed): 7 tests
-pass, `tools/ci.sh check` and `tools/ci.sh package` pass on the laptop, and every
-step passes in the hosted CI. See `COMPLETED.md`.
+**In progress: step 1**, the engine, the tree, the writer and JSON, on the
+maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
 
-The test data is copied and committed (decision 22): 22 files under
-`parsetree/test/data/`, 20 from the maintainer's projects and two public INI
-files, each compared equal to its source, with `parsetree/test/data/README.md`
-giving origin, commit or tag, and licence, and `.gitattributes` keeping them byte
-for byte.
+Committed and pushed, under `parsetree/include/parsetree/`: `core.h` (`none`,
+`ByteSet`), `limits.h` (`Limits`, `Workspace`, `Result`), `tree.h` (the 24-byte
+`Node`, `Tree`, the `TreeBuilder` sink: an open node's length field holds its
+last child, so the builder has no stack), `grammar.h` (the plugin spelling and
+`grammar<Kind, States...>()`, which builds the machine as flat constexpr tables;
+totality, duplicate keys and unlisted states are compile errors through
+`configuration_error`), `engine.h` (`parse<G>(input, workspace, sink)`), with
+`engine_test.cpp` (match, until, take, skip, call and ret, the limits) and
+`tree_test.cpp`: `./build/parsetree_tests` passes 28 of 28, warnings as errors,
+`tools/ci.sh check` clean. Still to write:
+`plugin.h` (the dev header), `parsetree.h` (the consumer header), the JSON plugin
+under `plugins/include/parsetree/plugins/json.h` with an INTERFACE target
+`parsetree_plugins`, and the tests.
 
-Left out, by the maintainer's rulings (decisions 29 to 31): the two
-`blackraven_ftx` radio logs (other operators' callsigns), every file of one
-further project (decision 30), and the 44 MB miach timing reports (a 3 MB one of
-the same shape is in).
+Semantics settled while writing (to go into the design, section 3 and 4, when the
+engine passes):
 
-Found clean in the search before copying: the radioberry driver names nobody (its
-header credits "the original RadioBerry Pi 5 driver", public domain); no file
-holds a host, a private address or a home path; the addresses in the athenasip
-OpenAPI file are documentation ranges.
+- The engine runs on the machine value: one routine per state, a template on the
+  state's index reading constant tables; a trampoline loop over a table of them;
+  the index one past the last state means stop.
+- Outcome numbering: key sets in the order written, then the kind's fixed
+  outcomes (match: no_match, end; until: end; span: matched, no_match, end;
+  take: done, end).
+- `end`: `until` and `take` consume to the end of input and that is their token;
+  `match` and `span` consume nothing. A match walk that runs out of input with no
+  key passed is `end` ("tru" at the end), not `no_match`.
+- The boundary applies only to a key whose last byte is in the boundary set, so
+  `{` followed by a letter still matches.
+- `until` consumes its content and the terminator; the content is the token (a
+  leaf if the transition says so); the terminator is a literal emitted after the
+  actions. At one position the terminator written first wins. The escape byte
+  makes the next byte ordinary.
+- A skip rule runs before the state and its trivia stays consumed on `no_match`.
+- Events come in source order, nesting kept: a token with no `leaf` action is a
+  literal, and it and an until's terminator are emitted after the opens and
+  leaves and before the first close. `open` is at the token's start; `close` at
+  the cursor after the state. `ret` with an
+  empty return stack stops.
+- Reversibility, as it will be checked: LL(1) over tree events (open of a kind,
+  leaf of a kind, close, end of stream), following calls with the return stack
+  at run time. The JSON plugin's error kinds are chosen to keep those sets apart:
+  `error` (bytes that do not fit), `missing` (an expected token absent, empty),
+  `truncated` (a value absent at the end of input), `unterminated` (a string or
+  key cut off by the end); a malformed member is an interior `error` node; a
+  junk run after a member or element is an `error` leaf of at least one byte.
 
-Pushed, on the maintainer's order: the repository is public on GitHub as
-`parsetree` under the maintainer's account, `develop` its only branch, at the
-test data commit. The first hosted CI run, started by that push, passed in all
-nine jobs (see `COMPLETED.md`). The history was then rewritten and pushed again,
-on the maintainer's order, to take one project's files out of every commit.
-The closed Dependabot pull request still lists the old commits, so the old tree
-can still be read through it; the maintainer, asked, chose to leave that
-(decision 34).
+Next, in order:
 
-The Dependabot pull request (codecov-action 7.1.1 to 7.2.0) was closed by the
-rewrite and its branch, which held the old history, deleted. The same one-line
-change is committed on `develop` instead (decision 33), and the hosted CI passed
-on it in all nine jobs.
+1. The engine: state kinds `match` (static ternary search tree), `until`, `span`,
+   `take`; moves `go`, `call`, `ret`, `stop`; tree actions; skip rules; the
+   `end` and `no_match` outcomes. Tests from the design for each.
+2. The JSON plugin (RFC 8259), expected trees, the tiling audit sink.
+3. The writer and round trip over every JSON file in the test data; settle the
+   reversibility rule (design, section 15).
+4. The compile-time checks and their compile-fail tests.
+5. JSONTestSuite, fetched to `build/fetched/`; measure on the cluster; set the
+   speed target with the maintainer (decision 14).
 
-**In progress: step 1**, the engine, the tree, the writer and JSON, started on
-the maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
+Done and recorded in `COMPLETED.md`: the scaffold, the test data (22 files), the
+public repository, the history rewrite (decisions 30, 34), the codecov-action bump
+(decision 33), each with its CI pass.
 
 ## What it is
 

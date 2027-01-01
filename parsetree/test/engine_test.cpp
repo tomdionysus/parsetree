@@ -1,0 +1,158 @@
+//
+// Parsetree - Structured Text to Trees and Back
+//
+// Copyright (C) 2027 Tom Cully <mail@tomcully.com>
+// Licensed under the MIT License - see LICENSE
+//
+
+// The state kinds, outcomes and moves of the design, sections 3 and 4, each on a grammar made for it.
+
+#include "parsetree/engine.h"
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <string_view>
+
+#include "parsetree/tree.h"
+
+namespace {
+
+using namespace parsetree;
+
+enum class K : std::uint16_t { a, b, c, word, rest };
+
+// Records every event as text, so a test states the events it expects.
+struct Recorder {
+  std::string out;
+  void open(std::uint16_t k, std::uint32_t at) { out += "open" + std::to_string(k) + "@" + std::to_string(at) + " "; }
+  void close(std::uint32_t at) { out += "close@" + std::to_string(at) + " "; }
+  void leaf(std::uint16_t k, std::uint32_t b, std::uint32_t e) { out += "leaf" + std::to_string(k) + "[" + std::to_string(b) + "," + std::to_string(e) + ") "; }
+  void literal(std::uint32_t b, std::uint32_t e) { out += "lit[" + std::to_string(b) + "," + std::to_string(e) + ") "; }
+  void trivia(std::uint32_t b, std::uint32_t e) { out += "triv[" + std::to_string(b) + "," + std::to_string(e) + ") "; }
+};
+
+// Longest key, the return to it, no_match and end.
+namespace longest {
+struct Keys;
+struct Rest;
+struct Keys : Match {
+  static constexpr auto rule = match(on("a") >> leaf(K::a) >> go<Rest>(), on("abc") >> leaf(K::b) >> go<Rest>(), no_match >> go<Rest>(), end >> stop());
+};
+struct Rest : Until {
+  static constexpr auto rule = until(end >> leaf(K::rest) >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Keys, Rest>();
+}  // namespace longest
+
+std::string events(std::string_view input) {
+  Workspace ws;
+  Recorder r;
+  const Result res = parse<longest::grammar>(input, ws, r);
+  EXPECT_TRUE(res.completed());
+  return r.out;
+}
+
+TEST(Match, TakesTheLongestKey) { EXPECT_EQ(events("abcd"), "leaf1[0,3) leaf4[3,4) "); }
+
+TEST(Match, ReturnsToTheLongestKeyPassedWhenTheWalkFallsOff) { EXPECT_EQ(events("abx"), "leaf0[0,1) leaf4[1,3) "); }
+
+TEST(Match, NoMatchConsumesNothing) { EXPECT_EQ(events("xyz"), "leaf4[0,3) "); }
+
+TEST(Match, EndOfInputIsNotNoMatch) { EXPECT_EQ(events(""), ""); }
+
+// Until with an escape, span, take by a captured register, a skip rule, call and ret.
+namespace kinds {
+inline constexpr SkipRule spaces = skip(bytes(" "), comment("/*", "*/"));
+struct Top;
+struct Str;
+struct Len;
+struct Colon;
+struct Bytes;
+struct Word;
+struct Top : Match {
+  static constexpr auto skip = spaces;
+  static constexpr auto rule = match(on("\"") >> go<Str>(), on("#") >> go<Len>(), on("(") >> open(K::c) >> call<Top, Top>(), on(")") >> close() >> ret(),
+                                     no_match >> go<Word>(), end >> stop());
+};
+struct Str : Until {
+  static constexpr int escape = '\\';
+  static constexpr auto rule = until(on("\"") >> leaf(K::a) >> go<Top>(), end >> leaf(K::rest) >> stop());
+};
+struct Len : Span {
+  static constexpr auto rule = span(range('0', '9'), matched >> capture(reg(0)) >> go<Colon>(), no_match >> go<Top>(), end >> stop());
+};
+struct Colon : Match {
+  static constexpr auto rule = match(on(":") >> go<Bytes>(), no_match >> go<Top>(), end >> stop());
+};
+struct Bytes : Take {
+  static constexpr auto rule = take(reg(0), done >> leaf(K::b) >> go<Top>(), end >> leaf(K::rest) >> stop());
+};
+struct Word : Span {
+  static constexpr auto rule = span(~bytes(" ()\"#"), matched >> leaf(K::word) >> go<Top>(), no_match >> stop(), end >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Top, Str, Len, Colon, Bytes, Word>();
+}  // namespace kinds
+
+std::string run(std::string_view input, Result* result = nullptr, Limits limits = {}) {
+  Workspace ws(limits);
+  Recorder r;
+  const Result res = parse<kinds::grammar>(input, ws, r);
+  if (result != nullptr) *result = res;
+  return r.out;
+}
+
+TEST(Until, TheContentIsTheTokenAndTheTerminatorALiteral) { EXPECT_EQ(run("\"ab\""), "lit[0,1) leaf0[1,3) lit[3,4) "); }
+
+TEST(Until, AnEscapedTerminatorIsContent) { EXPECT_EQ(run("\"a\\\"b\""), "lit[0,1) leaf0[1,5) lit[5,6) "); }
+
+TEST(Until, EndConsumesToTheEndOfInput) { EXPECT_EQ(run("\"abc"), "lit[0,1) leaf4[1,4) "); }
+
+TEST(Take, ConsumesTheCountCapturedInARegister) { EXPECT_EQ(run("#3:a\"(x"), "lit[0,1) lit[1,2) lit[2,3) leaf1[3,6) leaf3[6,7) "); }
+
+TEST(Take, EndConsumesWhatRemains) { EXPECT_EQ(run("#9:ab"), "lit[0,1) lit[1,2) lit[2,3) leaf4[3,5) "); }
+
+TEST(Skip, SpacesAndCommentsAreTrivia) { EXPECT_EQ(run("  /* c */ x /* open"), "triv[0,10) leaf3[10,11) triv[11,19) "); }
+
+TEST(Call, OpensNestAndReturnToTheCaller) {
+  EXPECT_EQ(run("(a(b))"), "open2@0 lit[0,1) leaf3[1,2) open2@2 lit[2,3) leaf3[3,4) lit[4,5) close@5 lit[5,6) close@6 ");
+}
+
+TEST(Limits, TheReturnDepthStopsTheParseAndSaysWhere) {
+  Result res;
+  Limits limits;
+  limits.return_depth = 2;
+  run("(((", &res, limits);
+  EXPECT_EQ(res.status, Status::stopped_at_limit);
+  EXPECT_EQ(res.limit, Limit::return_depth);
+  EXPECT_EQ(res.position, 3u);
+}
+
+TEST(Limits, AZeroLimitIsTheCallersMistake) {
+  Limits limits;
+  limits.return_depth = 0;
+  EXPECT_THROW(Workspace{limits}, std::invalid_argument);
+  limits = Limits{};
+  limits.nodes = 0;
+  EXPECT_THROW(Workspace{limits}, std::invalid_argument);
+}
+
+TEST(Limits, ABufferOver4GiBIsTheCallersMistake) {
+  const char byte = 0;
+  Workspace ws;
+  Recorder r;
+  // The engine refuses it before reading a byte.
+  EXPECT_THROW(parse<kinds::grammar>(std::string_view(&byte, 0x100000000ull), ws, r), std::invalid_argument);
+}
+
+TEST(Limits, TheNodeLimitStopsTheParse) {
+  Workspace ws;
+  Tree tree;
+  const std::string_view input = "a b c d";
+  TreeBuilder builder(tree, input, 3);
+  const Result res = parse<kinds::grammar>(input, ws, builder);
+  EXPECT_EQ(res.limit, Limit::nodes);
+  EXPECT_EQ(tree.size(), 3u);
+}
+
+}  // namespace

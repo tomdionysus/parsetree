@@ -1,0 +1,300 @@
+//
+// Parsetree - Structured Text to Trees and Back
+//
+// Copyright (C) 2027 Tom Cully <mail@tomcully.com>
+// Licensed under the MIT License - see LICENSE
+//
+
+#pragma once
+
+// The design, sections 2, 3 and 10: the engine reads the buffer once, forward, in the states of a
+// machine, and sends events to a sink. Each state is its own routine, a template on the state's index
+// reading constant tables, so every branch the configuration fixes is settled by the compiler. A
+// trampoline loop runs them; only ret has a target known at run time.
+
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+#include "parsetree/core.h"
+#include "parsetree/grammar.h"
+#include "parsetree/limits.h"
+
+namespace parsetree {
+
+template <const auto& G, class Sink>
+class Engine {
+  using M = std::remove_cvref_t<decltype(G)>;
+  static constexpr std::uint32_t N = M::state_count;
+  static constexpr std::uint32_t stop_state = N;
+
+  struct Ctx {
+    std::string_view src;
+    const unsigned char* in;
+    std::uint32_t size;
+    std::uint32_t cur;
+    // The state's token, and after it the cursor; between te and cur is an until's terminator.
+    std::uint32_t tb;
+    std::uint32_t te;
+    Sink& sink;
+    std::uint32_t* returns;
+    std::uint32_t depth;
+    std::uint32_t depth_limit;
+    Limit limit;
+    std::array<std::uint64_t, G.registers> r;
+  };
+  using Routine = std::uint32_t (*)(Ctx&);
+
+ public:
+  static Result run(std::string_view input, Workspace& workspace, Sink& sink) {
+    if (input.size() > 0xFFFFFFFFull) throw std::invalid_argument("parsetree: a buffer over 4 GiB");
+    Ctx c{input,
+          reinterpret_cast<const unsigned char*>(input.data()),
+          static_cast<std::uint32_t>(input.size()),
+          0,
+          0,
+          0,
+          sink,
+          workspace.returns(),
+          0,
+          workspace.limits().return_depth,
+          Limit::none,
+          {}};
+    std::uint32_t s = 0;
+    while (s < N) s = table[s](c);
+    return Result{c.limit == Limit::none ? Status::completed : Status::stopped_at_limit, c.limit, c.cur};
+  }
+
+ private:
+  template <std::size_t... I>
+  static constexpr std::array<Routine, N> make_table(std::index_sequence<I...>) {
+    return {&step<static_cast<std::uint32_t>(I)>...};
+  }
+  static constexpr std::array<Routine, N> table = make_table(std::make_index_sequence<N>{});
+
+  template <std::uint32_t S>
+  static std::uint32_t step(Ctx& c) {
+    constexpr const StateEntry& st = G.states[S];
+    if constexpr (st.skip.any) skip<S>(c);
+    std::uint32_t o;
+    if constexpr (st.kind == StateKind::match) {
+      o = walk<S>(c);
+    } else if constexpr (st.kind == StateKind::until) {
+      o = scan<S>(c);
+    } else if constexpr (st.kind == StateKind::span) {
+      o = run_span<S>(c);
+    } else {
+      o = run_take<S>(c);
+    }
+    return dispatch<st.outcomes>(c, o, std::make_index_sequence<st.outcome_count>{});
+  }
+
+  template <std::uint32_t First, std::size_t... O>
+  static std::uint32_t dispatch(Ctx& c, std::uint32_t o, std::index_sequence<O...>) {
+    std::uint32_t next = stop_state;
+    static_cast<void>(((o == O ? (next = apply<First + static_cast<std::uint32_t>(O)>(c), true) : false) || ...));
+    return next;
+  }
+
+  template <std::uint32_t S>
+  static void skip(Ctx& c) {
+    constexpr const SkipEntry& k = G.states[S].skip;
+    const std::uint32_t from = c.cur;
+    for (;;) {
+      while (c.cur < c.size && k.space.has(c.in[c.cur])) ++c.cur;
+      bool again = false;
+      for (std::uint32_t i = 0; i < k.comments && !again; ++i) {
+        const std::string_view open = G.text(k.open[i], k.open_length[i]);
+        if (c.src.substr(c.cur, open.size()) != open) continue;
+        const std::size_t close = c.src.find(G.text(k.close[i], k.close_length[i]), c.cur + open.size());
+        c.cur = close == std::string_view::npos ? c.size : static_cast<std::uint32_t>(close + k.close_length[i]);
+        again = true;
+      }
+      if (!again) break;
+    }
+    if (c.cur > from) c.sink.trivia(from, c.cur);
+  }
+
+  template <std::uint32_t S>
+  static std::uint32_t walk(Ctx& c) {
+    constexpr const StateEntry& st = G.states[S];
+    constexpr std::uint32_t no_match_o = st.outcome_count - 2;
+    constexpr std::uint32_t end_o = st.outcome_count - 1;
+    std::uint32_t n = st.trie;
+    std::uint32_t p = c.cur;
+    std::uint32_t best = none;
+    std::uint32_t best_end = 0;
+    unsigned char best_byte = 0;
+    while (n != none && p < c.size) {
+      const unsigned char b = st.fold ? detail::fold_byte(c.in[p]) : c.in[p];
+      const TrieNode& node = G.trie[n];
+      if (b < node.byte) {
+        n = node.lo;
+      } else if (b > node.byte) {
+        n = node.hi;
+      } else {
+        ++p;
+        if (node.outcome != none) {
+          best = node.outcome;
+          best_end = p;
+          best_byte = b;
+        }
+        n = node.eq;
+      }
+    }
+    c.tb = c.te = c.cur;
+    if (best == none) return p >= c.size ? end_o : no_match_o;
+    if constexpr (!st.set.empty()) {
+      if (st.set.has(best_byte) && best_end < c.size && st.set.has(c.in[best_end])) return no_match_o;
+    }
+    c.te = c.cur = best_end;
+    return best;
+  }
+
+  template <std::uint32_t S>
+  static std::uint32_t scan(Ctx& c) {
+    constexpr const StateEntry& st = G.states[S];
+    constexpr std::uint32_t end_o = st.outcome_count - 1;
+    const std::uint32_t from = c.cur;
+    std::uint32_t p = from;
+    c.tb = from;
+    for (;;) {
+      while (p < c.size && !st.set.has(c.in[p])) ++p;
+      if (p >= c.size) {
+        c.te = c.cur = c.size;
+        return end_o;
+      }
+      if constexpr (st.escape >= 0) {
+        if (c.in[p] == static_cast<unsigned char>(st.escape)) {
+          p = p + 2 < c.size ? p + 2 : c.size;
+          continue;
+        }
+      }
+      for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
+        const std::string_view t = G.key(k);
+        if (c.src.substr(p, t.size()) == t) {
+          c.te = p;
+          c.cur = p + static_cast<std::uint32_t>(t.size());
+          return G.keys[k].outcome;
+        }
+      }
+      ++p;
+    }
+  }
+
+  template <std::uint32_t S>
+  static std::uint32_t run_span(Ctx& c) {
+    constexpr const StateEntry& st = G.states[S];
+    std::uint32_t p = c.cur;
+    while (p < c.size && st.set.has(c.in[p])) ++p;
+    c.tb = c.te = c.cur;
+    if (p - c.cur >= st.min) {
+      c.te = c.cur = p;
+      return 0;
+    }
+    return p >= c.size ? 2 : 1;
+  }
+
+  template <std::uint32_t S>
+  static std::uint32_t run_take(Ctx& c) {
+    constexpr const StateEntry& st = G.states[S];
+    std::uint64_t n = st.count;
+    if constexpr (st.count_reg != none) n = c.r[st.count_reg];
+    c.tb = c.cur;
+    if (n <= c.size - c.cur) {
+      c.te = c.cur = c.cur + static_cast<std::uint32_t>(n);
+      return 0;
+    }
+    c.te = c.cur = c.size;
+    return 1;
+  }
+
+  static bool full(Ctx& c) {
+    if constexpr (requires(Sink& s) { s.full(); }) {
+      if (c.sink.full()) {
+        c.limit = Limit::nodes;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The token's literal and the terminator's, in source order: after the opens and leaves, before the
+  // first close.
+  template <std::uint32_t T>
+  static void flush(Ctx& c, bool& flushed) {
+    if (flushed) return;
+    flushed = true;
+    if constexpr (!G.transitions[T].leaf) {
+      if (c.tb < c.te) c.sink.literal(c.tb, c.te);
+    }
+    if (c.te < c.cur) c.sink.literal(c.te, c.cur);
+  }
+
+  template <std::uint32_t T, std::uint32_t A>
+  static bool act(Ctx& c, bool& flushed) {
+    constexpr const Action& a = G.actions[A];
+    constexpr auto kind = static_cast<std::uint16_t>(a.arg);
+    if constexpr (a.kind == ActionKind::open) {
+      c.sink.open(kind, c.tb);
+      return !full(c);
+    } else if constexpr (a.kind == ActionKind::close) {
+      flush<T>(c, flushed);
+      c.sink.close(c.cur);
+    } else if constexpr (a.kind == ActionKind::leaf) {
+      c.sink.leaf(kind, c.tb, c.te);
+      return !full(c);
+    } else if constexpr (a.kind == ActionKind::set) {
+      c.r[a.arg] = a.value;
+    } else if constexpr (a.kind == ActionKind::capture) {
+      std::uint64_t v = 0;
+      for (std::uint32_t p = c.tb; p < c.te; ++p) {
+        const unsigned d = static_cast<unsigned>(c.in[p]) - '0';
+        if (d > 9) continue;
+        v = v > (0xFFFFFFFFFFFFFFFFull - d) / 10 ? 0xFFFFFFFFFFFFFFFFull : v * 10 + d;
+      }
+      c.r[a.arg] = v;
+    } else {
+      c.r[a.arg] = c.te - c.tb;
+    }
+    return true;
+  }
+
+  template <std::uint32_t T, std::size_t... I>
+  static bool actions(Ctx& c, bool& flushed, std::index_sequence<I...>) {
+    return (act<T, G.transitions[T].actions + static_cast<std::uint32_t>(I)>(c, flushed) && ...);
+  }
+
+  template <std::uint32_t T>
+  static std::uint32_t apply(Ctx& c) {
+    constexpr const Transition& t = G.transitions[T];
+    bool flushed = false;
+    if (!actions<T>(c, flushed, std::make_index_sequence<t.action_count>{})) return stop_state;
+    flush<T>(c, flushed);
+    if constexpr (t.move == MoveKind::go) {
+      return t.target;
+    } else if constexpr (t.move == MoveKind::call) {
+      if (c.depth == c.depth_limit) {
+        c.limit = Limit::return_depth;
+        return stop_state;
+      }
+      c.returns[c.depth++] = t.resume;
+      return t.target;
+    } else if constexpr (t.move == MoveKind::ret) {
+      return c.depth == 0 ? stop_state : c.returns[--c.depth];
+    } else {
+      return stop_state;
+    }
+  }
+};
+
+// Parses input with grammar G, sending events to sink. Bad input never throws; a buffer over 4 GiB does.
+template <const auto& G, class Sink>
+Result parse(std::string_view input, Workspace& workspace, Sink& sink) {
+  return Engine<G, Sink>::run(input, workspace, sink);
+}
+
+}  // namespace parsetree
