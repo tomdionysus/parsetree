@@ -91,6 +91,59 @@ TEST(Match, AWalkThatRunsOutPartwayThroughAKeyIsNoMatch) {
   EXPECT_EQ(r.out, "leaf4[0,2) ");
 }
 
+// A pattern: the longest match, the return to the longest passed, no_match, and end with the rest of the
+// input as its token (the design, sections 3 and 5).
+namespace patterns {
+struct Word;
+struct Rest;
+struct Word : Pattern {
+  static constexpr auto rule = pattern(either(sequence("a", zero_or_more("b"), optional(sequence("c", "d"))), sequence("[", zero_or_more("b"), "]")),
+                                       matched >> leaf(K::a) >> go<Rest>(), no_match >> go<Rest>(), end >> leaf(K::cut) >> stop());
+};
+struct Rest : Until {
+  static constexpr auto rule = until(end >> leaf(K::rest) >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Word, Rest>();
+
+// A pattern that may match nothing always matches.
+struct Maybe : Pattern {
+  static constexpr auto rule = pattern(zero_or_more(bytes("q")), matched >> leaf(K::a) >> stop(), no_match >> stop(), end >> stop());
+};
+inline constexpr auto maybe = parsetree::grammar<K, Maybe>();
+}  // namespace patterns
+
+template <const auto& G>
+std::string events_of(std::string_view input) {
+  Workspace ws;
+  Recorder r;
+  const Result res = parse<G>(input, ws, r);
+  EXPECT_TRUE(res.completed());
+  return r.out;
+}
+
+TEST(Pattern, TakesTheLongestMatch) {
+  EXPECT_EQ(events_of<patterns::grammar>("abbcdx"), "leaf0[0,5) leaf4[5,6) ");
+  EXPECT_EQ(events_of<patterns::grammar>("[bb]"), "leaf0[0,4) leaf4[4,4) ");
+}
+
+TEST(Pattern, ReturnsToTheLongestMatchPassedWhenTheInputFallsOff) { EXPECT_EQ(events_of<patterns::grammar>("abcx"), "leaf0[0,2) leaf4[2,4) "); }
+
+TEST(Pattern, NoMatchConsumesNothing) {
+  EXPECT_EQ(events_of<patterns::grammar>("x"), "leaf4[0,1) ");
+  EXPECT_EQ(events_of<patterns::grammar>("[bbx"), "leaf4[0,4) ");
+}
+
+TEST(Pattern, AMatchCutOffByTheEndOfInputIsEndWithTheRestAsItsToken) {
+  EXPECT_EQ(events_of<patterns::grammar>("[bb"), "leaf7[0,3) ");
+  EXPECT_EQ(events_of<patterns::grammar>(""), "leaf7[0,0) ");
+}
+
+TEST(Pattern, APatternThatMayMatchNothingAlwaysMatches) {
+  EXPECT_EQ(events_of<patterns::maybe>("qqx"), "leaf0[0,2) ");
+  EXPECT_EQ(events_of<patterns::maybe>("x"), "leaf0[0,0) ");
+  EXPECT_EQ(events_of<patterns::maybe>(""), "leaf0[0,0) ");
+}
+
 // Until with an escape, span, take by a captured register, a skip rule, call and ret. Like every grammar,
 // it passes the checks: a count, or its absence, is a leaf, and a ")" with nothing open is a leaf of its
 // own, since only Inner, which is called after an open, closes.

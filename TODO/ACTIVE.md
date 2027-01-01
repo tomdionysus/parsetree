@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 38.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 39.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -16,22 +16,29 @@ the build with a note such as `writer_cannot_tell_apart(17, 0, 1)`. Each fault
 has a source under `parsetree/test/compile_fail/`, run at configure. Handles
 waits for node types. Plugins name their kinds with `KindNames` (decision 38).
 
+Also committed: **the pattern state** (design section 5), in `pattern.h`:
+- combinators, and a position-automaton DFA over byte classes, built in its
+  own constant evaluation;
+- a match cut off by the end of input is `end`, with the rest of the input
+  as its token;
+- JSON numbers are RFC 8259's pattern, and JSON's `Document` is a `take(0u)`;
+- decision 39 (outcomes that are one choice).
+
+The checks cost 151,552 steps on JSON.
+
 Next, in order:
 1. JSON conformance. JSONTestSuite's `test_parsing` (318 files, at 1ef36fa)
    is in `build/fetched/JSONTestSuite`; `build/suite_probe.cpp` (scratch) runs
-   it. As fdc45d3 stands: no `y_` file has an error node; 51 `n_` files have
-   none, all numbers and string escapes, which wait on the pattern state; two
-   `n_structure` files (100,000 open arrays, an unclosed array of an object)
-   do not round trip, which is the next thing to look at. Then the pattern
-   state for numbers and strings, a suite test under `parsetree/test/`,
-   measurement on the cluster, and the speed target with the maintainer
-   (decision 14).
+   it. With the number pattern: no `y_` file has an error node. 20 `n_` files
+   have none: 18 string escapes and control bytes, and two `n_structure` files
+   of 100,000 and 50,000 opens, which stop at the default return-depth limit of
+   4,096 (status `stopped_at_limit`, as designed) and round trip with a deeper
+   limit. Strings need a tree-shape choice first: a content pattern followed by
+   a closing-quote state gives `"abc` at end as `str'abc' unterm''`, not today's
+   `unterm'abc'`. Ask the maintainer. Then a suite test under `parsetree/test/`,
+   measurement on the cluster, and the speed target (decision 14).
 2. Before C99, measure the checks on a grammar of C99's size (decision 37).
-   JSON's take about 127,000 of Clang's 1,048,576 steps, down from 225,000:
-   flow is a worklist, balance and reversibility work out each transition's
-   facts and each outcome's first events once. Left, if C99 needs it: share
-   first events between the searches of one state. `build/steps.sh` (scratch,
-   untracked) finds the least step limit JSON builds at.
+   `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 
 Nobody waits on this session. The maintainer has yet to read the design (step 1
 goes on meanwhile) and will set the speed target once JSON is measured. Argus
@@ -189,6 +196,15 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     not build. Why: C++ cannot see an enumeration's size, the design already
     asked for a name table, and the dump demo needs one. The maintainer's choice,
     over a sentinel enumerator or no check.
+
+39. Two outcomes of a state that both consume nothing and have the same
+    transition (the same actions and move) are one choice for the writer. The
+    reversibility check does not hold them apart, and the writer, having taken
+    one, allows for what may lie ahead after either. Why: the writer writes the
+    same whichever it takes. A cut-off number, a truncated leaf with text, made
+    JSON's `no_match >> go<Number>` and `end >> go<Number>` begin alike, and no
+    plugin change short of a new kind avoided it. Taken by the session, open to
+    reversal.
 
 The header block, on every source file:
 

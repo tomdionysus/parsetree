@@ -11,8 +11,7 @@
 // error node, a token the grammar expected and did not find is an empty missing leaf, a value cut off by
 // the end of input is an empty truncated leaf, and a string cut off by it is an unterminated leaf.
 //
-// Not yet: a number is a run of the bytes a number is made of, and a string's content is not checked for
-// control bytes or bad escapes. Both wait for the pattern state.
+// Not yet: a string's content is not checked for control bytes or bad escapes.
 
 #include <cstdint>
 
@@ -55,6 +54,11 @@ inline constexpr SkipRule whitespace = parsetree::skip(bytes(" \t\n\r"));
 inline constexpr ByteSet word = range('a', 'z') | range('A', 'Z') | range('0', '9');
 // The bytes that end a run of junk: whitespace and the structural bytes that close or separate.
 inline constexpr ByteSet stops = bytes(" \t\n\r,:]}");
+inline constexpr ByteSet digit = range('0', '9');
+// RFC 8259, section 6: an optional minus, an integer part without leading zeros, an optional fraction and
+// an optional exponent.
+inline constexpr auto number = sequence(optional("-"), either("0", sequence(range('1', '9'), zero_or_more(digit))), optional(sequence(".", one_or_more(digit))),
+                                        optional(sequence(bytes("eE"), optional(bytes("+-")), one_or_more(digit))));
 
 struct Document;
 struct After;
@@ -75,10 +79,11 @@ struct KeyString;
 struct Colon;
 struct MemberEnd;
 
-// The text is one value, then nothing but whitespace.
-struct Document : Match {
+// The text is one value, then nothing but whitespace. The value's states say what the end of input means,
+// so the document has one way in: a take of nothing, whose only outcome is done.
+struct Document : Take {
   static constexpr auto skip = whitespace;
-  static constexpr auto rule = match(no_match >> call<Value, After>(), end >> leaf(Kind::truncated) >> stop());
+  static constexpr auto rule = take(0u, done >> call<Value, After>(), end >> stop());
 };
 struct After : Match {
   static constexpr auto skip = whitespace;
@@ -98,9 +103,10 @@ struct Value : Match {
             on("true") >> leaf(Kind::literal_true) >> ret(), on("false") >> leaf(Kind::literal_false) >> ret(), on("null") >> leaf(Kind::literal_null) >> ret(),
             no_match >> go<Number>(), end >> go<Number>());
 };
-struct Number : Span {
-  static constexpr auto rule =
-      span(bytes("-+.eE") | range('0', '9'), matched >> leaf(Kind::number) >> ret(), no_match >> go<Junk>(), end >> leaf(Kind::truncated) >> ret());
+// The longest number; what follows it that the number cannot hold is left for the state after. A number
+// cut off by the end of input, such as "-" or "1.", is truncated, and holds what there is of it.
+struct Number : Pattern {
+  static constexpr auto rule = pattern(number, matched >> leaf(Kind::number) >> ret(), no_match >> go<Junk>(), end >> leaf(Kind::truncated) >> ret());
 };
 struct Junk : Span {
   static constexpr auto rule =

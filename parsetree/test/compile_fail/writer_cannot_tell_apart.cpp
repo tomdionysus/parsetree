@@ -6,7 +6,8 @@
 //
 
 // expect: writer_cannot_tell_apart(
-// no_match and end both stop with no event, so the writer cannot tell them apart.
+// The key's outcome and no_match both make a leaf of kind a, so the writer cannot tell them apart. (A
+// no_match and an end that both stop are one choice, decision 39, and are not a fault.)
 
 #include "parsetree/plugin.h"
 
@@ -20,6 +21,6 @@ struct parsetree::KindNames<K> {
 };
 
 struct A : Match {
-  static constexpr auto rule = match(on("x") >> leaf(K::a) >> stop(), no_match >> stop(), end >> stop());
+  static constexpr auto rule = match(on("x") >> leaf(K::a) >> stop(), no_match >> leaf(K::a) >> stop(), end >> stop());
 };
 constexpr auto machine = grammar<K, A>();

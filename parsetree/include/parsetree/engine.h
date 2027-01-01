@@ -86,6 +86,8 @@ class Engine {
       o = scan<S>(c);
     } else if constexpr (st.kind == StateKind::span) {
       o = run_span<S>(c);
+    } else if constexpr (st.kind == StateKind::pattern) {
+      o = run_pattern<S>(c);
     } else {
       o = run_take<S>(c);
     }
@@ -196,6 +198,36 @@ class Engine {
       return 0;
     }
     return p >= c.size ? 2 : 1;
+  }
+
+  // The DFA's longest match. A match cut off by the end of input, with none shorter, is end, and its
+  // token is the rest of the input.
+  template <std::uint32_t S>
+  static std::uint32_t run_pattern(Ctx& c) {
+    constexpr const StateEntry& st = G.states[S];
+    constexpr std::uint32_t C = st.classes;
+    constexpr const std::uint16_t* classes = G.patterns.data() + st.pattern;
+    constexpr const std::uint16_t* next = classes + 256;
+    constexpr const std::uint16_t* accept = next + std::size_t{st.pattern_states} * C;
+    std::uint32_t q = 1;
+    std::uint32_t p = c.cur;
+    std::uint32_t last = accept[1] != 0 ? p : none;
+    while (p < c.size) {
+      q = next[q * C + classes[c.in[p]]];
+      if (q == 0) break;
+      ++p;
+      if (accept[q] != 0) last = p;
+    }
+    c.tb = c.te = c.cur;
+    if (last != none) {
+      c.te = c.cur = last;
+      return 0;
+    }
+    if (q != 0) {
+      c.te = c.cur = c.size;
+      return 2;
+    }
+    return 1;
   }
 
   template <std::uint32_t S>

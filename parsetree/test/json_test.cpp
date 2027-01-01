@@ -70,6 +70,21 @@ TEST(Json, Scalars) {
   EXPECT_EQ(parse("\"\""), "str''");
 }
 
+// RFC 8259, section 6. What follows the longest number that a number cannot hold is left for the state
+// after; a number cut off by the end of input, with no shorter number in it, is truncated.
+TEST(Json, ANumberIsRfc8259s) {
+  EXPECT_EQ(parse("0"), "num'0'");
+  EXPECT_EQ(parse("-0.5E-7"), "num'-0.5E-7'");
+  EXPECT_EQ(parse("10e+2"), "num'10e+2'");
+  EXPECT_EQ(parse("01"), "num'0' junk'1'");
+  EXPECT_EQ(parse("1.0e"), "num'1.0' junk'e'");
+  EXPECT_EQ(parse("+1"), "err'+1'");
+  EXPECT_EQ(parse(".5"), "err'.5'");
+  EXPECT_EQ(parse("[1.]"), "(arr num'1' junk'.')");
+  EXPECT_EQ(parse("-"), "trunc'-'");
+  EXPECT_EQ(parse("[-"), "(arr trunc'-' unclosed'')");
+}
+
 TEST(Json, Arrays) {
   EXPECT_EQ(parse("[]"), "(arr)");
   EXPECT_EQ(parse("[ 1 , [true] ,\"x\"]"), "(arr num'1' (arr true'true') str'x')");
@@ -225,7 +240,13 @@ TEST(Json, EveryInputTilesAndRoundTrips) {
                             "{\"a\" \"b\"}",
                             "-",
                             "nul l",
-                            "[\"a\" : 1]"}) {
+                            "[\"a\" : 1]",
+                            "1.",
+                            "01",
+                            "1.0e",
+                            "[-]",
+                            "-0.5E-7",
+                            "{\"a\":-"}) {
     EXPECT_TRUE(tiles(input)) << input;
     EXPECT_EQ(round_trip(input), input);
   }

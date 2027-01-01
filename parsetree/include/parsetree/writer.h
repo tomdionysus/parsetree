@@ -120,6 +120,11 @@ class Writer {
       }
       if (o == none && fallback != none && detail::step(G, st, fallback, here, ahead)) o = fallback;
       if (o == none) return false;
+      // An outcome that is one choice with the one taken may be the one the parse took: either may lie ahead.
+      for (std::uint32_t i = 0; i < st.outcome_count; ++i) {
+        detail::Ahead after{};
+        if (i != o && detail::one_choice(G, st, o, i) && detail::step(G, st, i, here, after)) ahead = ahead | after;
+      }
 
       const Transition& t = G.transitions[st.outcomes + o];
       const bool key = o < st.outcome_count - fixed(st.kind);
@@ -170,11 +175,9 @@ class Writer {
   }
 
  private:
-  static constexpr std::uint32_t fixed(StateKind k) { return k == StateKind::until ? 1 : 2 + (k == StateKind::span ? 1 : 0); }
+  static constexpr std::uint32_t fixed(StateKind k) { return k == StateKind::until ? 1 : 2 + (k == StateKind::span || k == StateKind::pattern ? 1 : 0); }
 
-  static constexpr std::uint32_t no_match_of(const StateEntry& st) {
-    return st.kind == StateKind::match || st.kind == StateKind::span ? st.outcome_count - 2 : none;
-  }
+  static constexpr std::uint32_t no_match_of(const StateEntry& st) { return detail::no_match_outcome<M>(st); }
 
   static std::string_view first_key(const StateEntry& st, std::uint32_t o) {
     for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {

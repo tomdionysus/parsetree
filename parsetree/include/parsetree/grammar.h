@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "parsetree/core.h"
+#include "parsetree/pattern.h"
 
 namespace parsetree {
 
@@ -38,7 +39,7 @@ void configuration_error(const char* reason);
 template <class Kind>
 struct KindNames;
 
-enum class StateKind : std::uint8_t { match, until, span, take };
+enum class StateKind : std::uint8_t { match, until, span, pattern, take };
 enum class MoveKind : std::uint8_t { go, call, ret, stop };
 enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length };
 
@@ -185,6 +186,18 @@ constexpr Rule<StateKind::take, Arms...> take(Count count, const Arms&... arms) 
   return {{}, count, {arms...}};
 }
 
+template <std::size_t NP, class... Arms>
+struct PatternRule {
+  Regular<NP> regular;
+  std::tuple<Arms...> arms;
+};
+// The pattern is a Regular from the combinators, a byte set or a string literal.
+template <class P, class... Arms>
+constexpr auto pattern(const P& p, const Arms&... arms) {
+  const auto r = detail::as_pattern(p);
+  return PatternRule<std::tuple_size_v<decltype(r.nodes)>, Arms...>{r, {arms...}};
+}
+
 // A skip rule: runs of bytes from a set, and comments from an opening to a closing literal, tried until
 // none applies. A comment with no close before the end of input runs to the end.
 struct Comment {
@@ -230,6 +243,10 @@ struct Span : State {
   static constexpr StateKind kind = StateKind::span;
   // The fewest bytes that make a match.
   static constexpr std::uint32_t min = 1;
+};
+// The longest match of a regular pattern. A pattern that may match nothing always matches.
+struct Pattern : State {
+  static constexpr StateKind kind = StateKind::pattern;
 };
 struct Take : State {
   static constexpr StateKind kind = StateKind::take;
@@ -284,17 +301,25 @@ struct StateEntry {
   std::uint32_t key_count = 0;
   // Match: the trie's root.
   std::uint32_t trie = none;
-  // Match: the boundary; until: the bytes a terminator or the escape starts with; span: the class.
+  // Match: the boundary; until: the bytes a terminator or the escape starts with; span: the class;
+  // pattern: the bytes a match may begin with.
   ByteSet set{};
   bool fold = false;
   int escape = -1;
   std::uint32_t min = 0;
   std::uint32_t count = 0;
   std::uint32_t count_reg = none;
+  // Pattern: its tables from patterns[pattern], its byte classes and DFA states; the bytes that match by
+  // themselves; and the bytes that may follow a match.
+  std::uint32_t pattern = none;
+  std::uint32_t classes = 0;
+  std::uint32_t pattern_states = 0;
+  ByteSet lone{};
+  ByteSet follow{};
   SkipEntry skip{};
 };
 
-template <std::size_t NS, std::size_t NO, std::size_t NA, std::size_t NC, std::size_t NT, std::size_t NK>
+template <std::size_t NS, std::size_t NO, std::size_t NA, std::size_t NC, std::size_t NT, std::size_t NK, std::size_t NP>
 struct Machine {
   static constexpr std::uint32_t state_count = NS;
   static constexpr std::size_t transition_count = NO;
@@ -306,6 +331,9 @@ struct Machine {
   std::array<char, NC> chars{};
   std::array<TrieNode, NT> trie{};
   std::array<Key, NK> keys{};
+  // Each pattern's DFA: the class of each byte, then the next state by state and class, then whether each
+  // state accepts.
+  std::array<std::uint16_t, NP> patterns{};
 
   constexpr std::string_view text(std::uint32_t offset, std::uint32_t length) const { return std::string_view(chars.data() + offset, length); }
   constexpr std::string_view key(std::uint32_t k) const { return text(keys[k].offset, keys[k].length); }
@@ -345,6 +373,8 @@ struct RuleTraits<Rule<K, Arms...>> {
   static constexpr std::size_t keys = (ArmTraits<Arms>::keys + ... + 0);
   static constexpr std::size_t actions = (ArmTraits<Arms>::actions + ... + 0);
 };
+template <std::size_t NP, class... Arms>
+struct RuleTraits<PatternRule<NP, Arms...>> : RuleTraits<Rule<StateKind::pattern, Arms...>> {};
 
 // The outcomes a state of each kind has besides one per key set.
 constexpr std::uint32_t fixed_outcomes(StateKind k) {
@@ -354,6 +384,7 @@ constexpr std::uint32_t fixed_outcomes(StateKind k) {
     case StateKind::until:
       return 1;  // end
     case StateKind::span:
+    case StateKind::pattern:
       return 3;  // matched, no_match, end
     case StateKind::take:
       return 2;  // done, end
@@ -409,6 +440,23 @@ constexpr std::size_t trie_of() {
   }
 }
 
+// A pattern state's DFA, each in its own constant evaluation.
+template <class S>
+struct PatternTables {
+  static constexpr DfaSize size = dfa_size(S::rule.regular);
+  static constexpr auto dfa = detail::dfa<size.states, size.classes>(S::rule.regular);
+};
+
+template <class S>
+constexpr std::size_t patterns_of() {
+  if constexpr (RuleTraits<RuleOf<S>>::kind == StateKind::pattern) {
+    constexpr DfaSize d = PatternTables<S>::size;
+    return 256 + std::size_t{d.states} * d.classes + d.states;
+  } else {
+    return 0;
+  }
+}
+
 // The outcome an arm is for, in its state's numbering: key sets first in the order written, then the
 // kind's fixed outcomes in the order listed in fixed_outcomes().
 constexpr std::uint32_t outcome_index(StateKind kind, Tag tag, std::uint32_t key_arms, std::uint32_t key_arm) {
@@ -423,6 +471,7 @@ constexpr std::uint32_t outcome_index(StateKind kind, Tag tag, std::uint32_t key
       if (tag == Tag::end) return key_arms;
       break;
     case StateKind::span:
+    case StateKind::pattern:
       if (tag == Tag::matched) return 0;
       if (tag == Tag::no_match) return 1;
       if (tag == Tag::end) return 2;
@@ -443,6 +492,7 @@ struct Cursor {
   std::uint32_t trie = 0;
   std::uint32_t key = 0;
   std::uint32_t registers = 0;
+  std::uint32_t pattern = 0;
 };
 
 template <class M>
@@ -610,6 +660,34 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
   } else if constexpr (T::kind == StateKind::span) {
     st.set = S::rule.set;
     st.min = S::min;
+  } else if constexpr (T::kind == StateKind::pattern) {
+    constexpr auto& d = PatternTables<S>::dfa;
+    constexpr std::uint32_t C = PatternTables<S>::size.classes;
+    constexpr std::uint32_t Q = PatternTables<S>::size.states;
+    st.pattern = at.pattern;
+    st.classes = C;
+    st.pattern_states = Q;
+    for (const std::uint16_t c : d.byte_class) m.patterns[at.pattern++] = c;
+    for (const std::uint16_t q : d.next) m.patterns[at.pattern++] = q;
+    for (const bool a : d.accept) m.patterns[at.pattern++] = a ? 1 : 0;
+    st.min = d.accept[1] ? 0 : 1;
+    // What the analysis needs: the bytes a match may begin with and those that match alone; and the bytes
+    // that may follow a match, those some accepting state does not go on to accept with.
+    ByteSet extends = ~ByteSet{};
+    for (std::uint32_t q = 1; q < Q; ++q) {
+      if (!d.accept[q]) continue;
+      ByteSet e;
+      for (std::uint32_t b = 0; b < 256; ++b) {
+        if (d.accept[d.next[q * C + d.byte_class[b]]]) e.add(static_cast<unsigned char>(b));
+      }
+      extends = extends - ~e;
+    }
+    for (std::uint32_t b = 0; b < 256; ++b) {
+      const std::uint16_t q = d.next[C + d.byte_class[b]];
+      if (q != 0) st.set.add(static_cast<unsigned char>(b));
+      if (d.accept[q]) st.lone.add(static_cast<unsigned char>(b));
+    }
+    st.follow = ~extends;
   } else {
     st.count = S::rule.count.value;
     st.count_reg = S::rule.count.reg;
@@ -686,7 +764,7 @@ constexpr bool single_bytes(const M& m, const StateEntry& st) {
 }
 
 // Whether outcome o of st can happen with a ahead of the cursor, a taken after the state's skip, and if so
-// what lies ahead after it. It follows the engine's routines: walk, scan, run_span and run_take.
+// what lies ahead after it. It follows the engine's routines: walk, scan, run_span, run_pattern and run_take.
 template <class M>
 constexpr bool step(const M& m, const StateEntry& st, std::uint32_t o, const Ahead& a, Ahead& after) {
   if (a.impossible()) return false;
@@ -736,6 +814,23 @@ constexpr bool step(const M& m, const StateEntry& st, std::uint32_t o, const Ahe
       }
       after = Ahead{meet(a.next, st.set), a.end};
       return !after.impossible();
+    case StateKind::pattern:
+      // matched, the longest; no_match, nothing consumed; end, the rest of the input, a match cut off.
+      if (o == 0) {
+        if (st.min > 0 && meet(a.next, st.set).empty()) return false;
+        after = Ahead{st.follow, true};
+        return true;
+      }
+      if (st.min == 0) return false;
+      if (o == 1) {
+        const ByteSet rest = a.next - st.lone;
+        if (rest.empty()) return false;
+        after = Ahead{rest, false};
+        return true;
+      }
+      if (!a.end && meet(a.next, st.set - st.lone).empty()) return false;
+      after = at_end;
+      return true;
     case StateKind::take: {
       const bool zero = st.count_reg == none && st.count == 0;
       if (o == 0) {
@@ -769,7 +864,8 @@ constexpr void writer_cannot_tell_apart(std::uint32_t state, std::uint32_t outco
 constexpr void text_not_in_the_tree(std::uint32_t state, std::uint32_t outcome) {
   if (state != none || outcome != none)
     configuration_error(
-        "an outcome consumes text no leaf holds and the grammar does not fix: a key set of several keys, a folded key, or an until, span or take with no leaf");
+        "an outcome consumes text no leaf holds and the grammar does not fix: a key set of several keys, a folded key, or an until, span, pattern or take with "
+        "no leaf");
 }
 constexpr void check_out_of_room(std::uint32_t state) {
   if (state != none) configuration_error("the reversibility check ran out of room: a grammar this tangled is not checked");
@@ -956,7 +1052,7 @@ constexpr Events<M> first_events(const M& m, const Flow<M>& f, std::uint32_t s, 
 
 template <class M>
 constexpr std::uint32_t no_match_outcome(const StateEntry& st) {
-  return st.kind == StateKind::match || st.kind == StateKind::span ? st.outcome_count - 2 : none;
+  return st.kind == StateKind::match || st.kind == StateKind::span || st.kind == StateKind::pattern ? st.outcome_count - 2 : none;
 }
 
 // Whether what outcome o consumes is in a leaf or fixed by the grammar.
@@ -978,10 +1074,45 @@ constexpr bool text_kept(const M& m, const StateEntry& st, std::uint32_t o) {
       return t.leaf && (o == st.outcome_count - 1 || keys == 1);
     case StateKind::span:
       return o != 0 || t.leaf;
+    case StateKind::pattern:
+      return o == 1 || t.leaf;
     case StateKind::take:
       return t.leaf || (o == 0 && st.count_reg == none && st.count == 0);
   }
   return false;
+}
+
+// Whether outcome o of st consumes nothing whatever the input.
+constexpr bool consumes_nothing(const StateEntry& st, std::uint32_t o) {
+  switch (st.kind) {
+    case StateKind::match:
+      return o >= st.outcome_count - 2;
+    case StateKind::until:
+      return false;
+    case StateKind::span:
+      return o != 0;
+    case StateKind::pattern:
+      return o == 1;
+    case StateKind::take:
+      return o == 0 && st.count_reg == none && st.count == 0;
+  }
+  return false;
+}
+
+// Whether outcomes o and p of st are one choice for the writer: both consume nothing and their transitions
+// do the same, so whichever the writer takes it writes the same (decision 39).
+template <class M>
+constexpr bool one_choice(const M& m, const StateEntry& st, std::uint32_t o, std::uint32_t p) {
+  if (!consumes_nothing(st, o) || !consumes_nothing(st, p)) return false;
+  const Transition& a = m.transitions[st.outcomes + o];
+  const Transition& b = m.transitions[st.outcomes + p];
+  if (a.move != b.move || a.target != b.target || a.resume != b.resume || a.action_count != b.action_count) return false;
+  for (std::uint32_t i = 0; i < a.action_count; ++i) {
+    const Action& x = m.actions[a.actions + i];
+    const Action& y = m.actions[b.actions + i];
+    if (x.kind != y.kind || x.arg != y.arg || x.value != y.value) return false;
+  }
+  return true;
 }
 
 template <class M>
@@ -1003,7 +1134,7 @@ constexpr void check_reversible(const M& m, const Flow<M>& f) {
     }
     for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
       for (std::uint32_t p = o + 1; p < st.outcome_count && possible[o]; ++p) {
-        if (possible[p] && events[o].meets(events[p])) writer_cannot_tell_apart(s, o, p);
+        if (possible[p] && events[o].meets(events[p]) && !one_choice(m, st, o, p)) writer_cannot_tell_apart(s, o, p);
       }
     }
   }
@@ -1035,6 +1166,8 @@ constexpr bool may_stay(const StateEntry& st, std::uint32_t o, const Ahead& a) {
       return o == st.outcome_count - 1 && a.end;
     case StateKind::span:
       return o != 0 || st.min == 0;
+    case StateKind::pattern:
+      return o == 0 ? st.min == 0 : o == 1 || a.end;
     case StateKind::take:
       return o == 0 ? st.count_reg != none || st.count == 0 : a.end;
   }
@@ -1230,9 +1363,9 @@ consteval auto grammar() {
   static_assert(requires { KindNames<Kind>::names.size(); }, "a grammar's kinds have a name table: specialise parsetree::KindNames");
   constexpr std::size_t kind_count = KindNames<Kind>::names.size();
   static_assert(kind_count > 0 && kind_count < 0xFFFFu, "a name table holds 1 to 0xFFFE kinds");
-  using M =
-      Machine<sizeof...(States), (detail::outcomes_of<States>() + ...), (detail::RuleTraits<detail::RuleOf<States>>::actions + ... + 0),
-              (detail::chars_of<States>() + ... + 0), (detail::trie_of<States>() + ... + 0), (detail::RuleTraits<detail::RuleOf<States>>::keys + ... + 0)>;
+  using M = Machine<sizeof...(States), (detail::outcomes_of<States>() + ...), (detail::RuleTraits<detail::RuleOf<States>>::actions + ... + 0),
+                    (detail::chars_of<States>() + ... + 0), (detail::trie_of<States>() + ... + 0), (detail::RuleTraits<detail::RuleOf<States>>::keys + ... + 0),
+                    (detail::patterns_of<States>() + ... + 0)>;
   M m{};
   detail::Cursor at{};
   std::uint32_t index = 0;

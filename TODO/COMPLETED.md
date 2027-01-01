@@ -65,3 +65,10 @@ Newest first.
   - The checks made cheaper: the least step limit at which JSON builds fell
     from 225,280 to about 127,000; 44 of 44, compile-fail checks pass;
     `tools/ci.sh check` and `package` clean.
+  - The pattern state: combinators and a compile-time DFA (`pattern.h`), the
+    kind through the grammar, the engine and the writer; JSON numbers by RFC
+    8259; decision 39. 50 of 50; the configure rejects each of 8 faults;
+    `tools/ci.sh check` (26 files) and `package` clean; JSON builds at
+    151,552 constant-evaluation steps. JSONTestSuite: no `y_` file with an
+    error node, 20 `n_` files without one (18 strings, 2 past the default
+    return-depth limit).
