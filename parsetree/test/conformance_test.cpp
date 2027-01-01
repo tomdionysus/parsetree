@@ -46,7 +46,9 @@ TEST(Conformance, JsonTestSuite) {
       EXPECT_TRUE(res.completed()) << name;
       EXPECT_FALSE(error) << name;
     }
-    if (name[0] == 'n') EXPECT_TRUE(error || !res.completed()) << name;
+    if (name[0] == 'n') {
+      EXPECT_TRUE(error || !res.completed()) << name;
+    }
     if (!res.completed()) continue;
     std::string out;
     EXPECT_TRUE(parsetree::write<json::grammar>(tree, ws, out)) << name;
