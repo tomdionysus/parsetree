@@ -9,16 +9,25 @@ pass, `tools/ci.sh check` and `tools/ci.sh package` pass on the laptop. The othe
 CI steps (release, clang, asan, coverage) have not been run anywhere: they need
 Debian's tools, and the hosted CI runs only after a push. See `COMPLETED.md`.
 
-**Next, not yet started: copy the test data** (decision 22). Before a file is
-copied it is searched for names, addresses, hostnames, callsigns and serials, and
-its own licence and origin are noted in `parsetree/test/data/README.md`. Cautions:
-`corvus-radioberry/driver/kernel/radioberry.c` may derive from the upstream
-Radioberry driver and carry another person's name and callsign; the two
-`blackraven_ftx` CSV files are radio logs and may hold callsigns; the OpenAPI YAML
-may name hosts. Of the eight 44 MB miach reports one is enough. Whether to commit
-the data is the maintainer's to say: it was not part of "Scaffold and commit".
+The test data is copied and committed (decision 22): 22 files under
+`parsetree/test/data/`, 20 from the maintainer's projects and two public INI
+files, each compared equal to its source, with `parsetree/test/data/README.md`
+giving origin, commit or tag, and licence, and `.gitattributes` keeping them byte
+for byte.
 
-After that: step 1 waits on the maintainer having read the design.
+Left out, by the maintainer's rulings (decisions 29 to 31): the two
+`blackraven_ftx` radio logs (other operators' callsigns), every file of one
+further project (decision 30), and the 44 MB miach timing reports (a 3 MB one of
+the same shape is in).
+
+Found clean in the search before copying: the radioberry driver names nobody (its
+header credits "the original RadioBerry Pi 5 driver", public domain); no file
+holds a host, a private address or a home path; the addresses in the athenasip
+OpenAPI file are documentation ranges.
+
+The maintainer has asked for a push to GitHub once this is committed.
+
+**Next:** step 1 waits on the maintainer having read the design and saying go.
 
 ## What it is
 
@@ -93,6 +102,25 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
 24. `tenkai/tools` is usable as test data. `tenkai/local` and `tenkai/examples`
     stay out (decision 17).
 25. Scaffold now and commit locally on `develop`; no push.
+26. Copied test data keeps its own licence (GPL-3.0, GPL-2.0-or-later or
+    Apache-2.0, by project) and is not under the repository's MIT licence; the
+    data directory's README says so file by file. It is data for tests, never
+    compiled into or shipped with the library. (This session's reading of
+    decision 22; the maintainer owns every source.)
+27. Of the miach timing reports, one of 3 MB is copied and the 44 MB ones are not,
+    unless the maintainer says otherwise: eight are 355 MB of one shape, and a
+    large file stays in the history for ever. (This session's choice.)
+28. The GitHub account and the maintainer's project names may appear in tracked
+    files; the first name may not, outside the copyright line. So `README.md`
+    carries the badges. (The maintainer, answering how far decision 16 reaches.)
+29. The two `blackraven_ftx` CSV files are left out: they hold other operators'
+    callsigns. CSV data is miach's `pll-loop.csv` and hand-written RFC 4180 cases.
+30. One further project of the maintainer's is not used as test data and is not
+    named in any tracked file, by the maintainer's ruling. The session's own
+    `CLAUDE.md`, which is not in git, names it.
+31. The two public INI files are copied into the repository with their licence
+    texts (PHP License 3.01, Apache-2.0), at pinned tags, as the only real INI
+    data of any size. The 44 MB miach reports stay out (decision 27 stands).
 
 The header block, on every source file:
 
@@ -108,15 +136,7 @@ The header block, on every source file:
 ## Waits on the maintainer
 
 1. **Read the design**, `TODO/2027-01-01-design.md`.
-2. **Whether to commit the copied test data**, once it is copied and searched.
-3. **Fetched public data and "self-contained".** The INI files, three.js, test262
-   and the other conformance suites are fetched into the build tree, not copied
-   (decision 18 and the design, section 11). Should the small ones (the two INI
-   files) be copied into the repository too, with their licences?
-4. **The badges in `README.md`.** The house standard's four badges name the
-   GitHub account in their addresses. They are left out until the maintainer says
-   the account may be named in a tracked file.
-5. **The truncated note.** One answer's note arrived as "Are you" and no more.
+2. **The truncated note.** One answer's note arrived as "Are you" and no more.
 
 ## Ordered work
 
@@ -140,8 +160,9 @@ Heavy builds and test runs go on the build cluster, claimed on the board.
 
 ## Test data
 
-Found 2027-01-01 by a search of `~/devroot`. Nothing has been copied yet; all of
-it is to be (decision 22).
+Found 2027-01-01 by a search of `~/devroot`. What is copied is listed, with origin
+and licence, in `parsetree/test/data/README.md`; what is held back and why is under
+"Resume here".
 Paths are from `~/devroot`. Third-party material inside the maintainer's trees is
 left out (Monocypher, ft8_lib, Font Awesome, LVGL, the Linux tree, Boost).
 
@@ -214,8 +235,9 @@ the dialect in the design covers, all under 2.5 KB:
   `toms/deploy/toms-api.service`, `kvasir/debian/kvasir.service`
 - `rpiledconfig/.editorconfig`
 
-From outside, fetched 2027-01-01 into `build/fetched/ini/` (the build tree, never
-the repository):
+From outside, copied into `parsetree/test/data/ini/` at pinned tags (decision 31;
+the sizes below are of an earlier, unpinned fetch, and the data README has the
+true ones):
 
 | File | Size | Why | Licence |
 |---|---|---|---|

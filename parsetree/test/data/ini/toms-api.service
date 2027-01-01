@@ -1,0 +1,30 @@
+[Unit]
+Description=T.O.M.S Site Node API
+Documentation=file:///usr/local/share/toms/docs/overview.md
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# The config file is the fleet description, shipped verbatim from the repo.
+# Only the two deployment facts are overridden here: this site serves on the
+# privileged port, and the dashboard lives at an absolute path rather than
+# the repo-relative one used in development.
+ExecStart=/usr/local/bin/toms_api \
+    --config /usr/local/etc/toms-api/config.yaml \
+    --port 80 \
+    --static-dir /usr/local/share/toms/dashboard
+
+Restart=on-failure
+RestartSec=5s
+
+# Hardening; loosen if the service needs broader filesystem access.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/usr/local/etc/toms-api
+
+[Install]
+WantedBy=multi-user.target
