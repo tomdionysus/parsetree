@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 33.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 35.
 
 Step 0, the scaffold, is done and committed on `develop` (not pushed): 7 tests
 pass, `tools/ci.sh check` and `tools/ci.sh package` pass on the laptop, and every
@@ -29,16 +29,17 @@ Pushed, on the maintainer's order: the repository is public on GitHub as
 test data commit. The first hosted CI run, started by that push, passed in all
 nine jobs (see `COMPLETED.md`). The history was then rewritten and pushed again,
 on the maintainer's order, to take one project's files out of every commit.
-The hosting service may still serve the old commits to someone who has their
-numbers, until it collects them; only its support can hurry that, and nobody has
-been asked to.
+The closed Dependabot pull request still lists the old commits, so the old tree
+can still be read through it; the maintainer, asked, chose to leave that
+(decision 34).
 
 The Dependabot pull request (codecov-action 7.1.1 to 7.2.0) was closed by the
 rewrite and its branch, which held the old history, deleted. The same one-line
-change is committed on `develop` instead (decision 33).
+change is committed on `develop` instead (decision 33), and the hosted CI passed
+on it in all nine jobs.
 
-**Next:** step 1 waits on the maintainer having read the design and saying go
-(asked again after the push; the answer was to wait).
+**In progress: step 1**, the engine, the tree, the writer and JSON, started on
+the maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
 
 ## What it is
 
@@ -142,6 +143,14 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     checked against the action's v7.2.0 tag. (The maintainer said to merge it;
     this is that change by the only safe route.)
 
+34. The old commits stay readable through the closed pull request. Deleting and
+    recreating the repository, or asking the hosting service's support, were
+    offered; the maintainer chose to leave it. Not to be reopened.
+
+35. Step 1 starts before the maintainer has read the design, and each passing
+    commit is pushed to `develop` so the hosted CI checks it. What the maintainer
+    later changes in the design is reworked. (The maintainer, 2027-01-01.)
+
 The header block, on every source file:
 
 ```
@@ -155,7 +164,7 @@ The header block, on every source file:
 
 ## Waits on the maintainer
 
-1. **Read the design**, `TODO/2027-01-01-design.md`.
+1. **Read the design**, `TODO/2027-01-01-design.md`; step 1 is built from it meanwhile.
 
 ## Ordered work
 

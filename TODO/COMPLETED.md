@@ -5,7 +5,8 @@ Newest first.
 ## 2027-01-01
 
 - codecov-action pinned at v7.2.0 (was v7.1.1), by hand in place of the Dependabot
-  pull request, which the history rewrite closed; its branch is deleted.
+  pull request, which the history rewrite closed; its branch is deleted. The
+  hosted CI passed on it in all nine jobs, the coverage upload included.
 - History rewritten and pushed again, on the maintainer's order: three files of
   one project taken out of every commit, with every mention of it. The commits
   have new numbers; the record below uses them.
