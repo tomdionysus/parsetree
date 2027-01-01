@@ -45,6 +45,17 @@ parse 102 MB/s, tree 99 MB/s, write 8.3 MB/s over the JSON test data. The
 deeper, denser file (3.3 MB, 458k nodes) parses at 90 MB/s; the 1.5 MB one at
 143. The target is to be set beside RapidJSON and simdjson (decision 41).
 
+In progress: the reference measurement. Fetched into `build/fetched` (scratch,
+not in `tools/ci.sh fetch`, never linked): simdjson v5.6.1 (commit 2572d541,
+Apache-2.0 or MIT, the single header) and RapidJSON at 297637bc (MIT, headers).
+`build/reference_bench.cpp` (scratch) times RapidJSON's SAX reader, its DOM
+parse and its writer, and simdjson's DOM parse, best of 20 rounds, on the same
+files. Every cluster core was taken at 18:20Z; when one is free, claim it,
+copy the tree and `build/fetched` there, build it with
+`g++ -O3 -std=c++20 -Ibuild/fetched/rapidjson/include -Ibuild/fetched/simdjson/singleheader`
+plus `simdjson.cpp` at nice 19, run it beside `parsetree-bench`, release, and
+put the two tables to the maintainer with a proposed target.
+
 Next, in order:
 1. The writer's speed (8 MB/s against 99 for the tree). It runs a search per
    outcome per state and zeroes a `Seen` of one `Ahead` per state for each.
@@ -56,7 +67,7 @@ Next, in order:
    `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 
 Nobody waits on this session. The maintainer has yet to read the design (step 1
-goes on meanwhile) and will set the speed target once JSON is measured. Argus
+goes on meanwhile) and sets the speed target from the reference tables. Argus
 0.2.0-rc.1 is connected; two faults were reported to its session (brief's
 "tests: none" for indirect tests, a grep hit with no scope label).
 
