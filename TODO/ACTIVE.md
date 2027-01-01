@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 40.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 41.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -43,7 +43,7 @@ Measured on corvus-jupiter (Cortex-A76, g++ 14.2, Release, portable code, one
 core at nice 19 beside other jobs, best of 20 rounds, three runs within 1%):
 parse 102 MB/s, tree 99 MB/s, write 8.3 MB/s over the JSON test data. The
 deeper, denser file (3.3 MB, 458k nodes) parses at 90 MB/s; the 1.5 MB one at
-143. The speed target (decision 14) waits on the maintainer, who has these.
+143. The target is to be set beside RapidJSON and simdjson (decision 41).
 
 Next, in order:
 1. The writer's speed (8 MB/s against 99 for the tree). It runs a search per
@@ -231,6 +231,12 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     its own because an `error` leaf after a string is also what `["a",\x]`
     gives, and the writer could not tell the two apart. The maintainer's choice,
     over a string leaf that holds its closing quote, or a new engine option.
+
+41. The speed target (decision 14) is set beside reference parsers: RapidJSON,
+    and simdjson as the ceiling, measured on the same cluster machine and data,
+    fetched into `build/fetched` as scratch and never linked. The target is then
+    a share of them. Why: a bare rate means nothing without a comparison. The
+    maintainer's choice, over a fixed rate now or a target set after tuning.
 
 The header block, on every source file:
 
