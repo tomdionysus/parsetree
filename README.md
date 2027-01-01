@@ -55,6 +55,8 @@ target_link_libraries(app PRIVATE parsetree::parsetree)
 | Path | Holds |
 | --- | --- |
 | `parsetree/include/parsetree/` | The library's headers |
+| `plugins/include/parsetree/plugins/` | The shipped plugins |
+| `docs/` | [Writing a plugin](docs/writing-a-plugin.md), [parsing in your own code](docs/parsing-in-your-own-code.md), and their example |
 | `parsetree/test/` | The tests: one binary, `parsetree_tests` |
 | `parsetree/test/data/` | Real files to parse, each under its own licence |
 | `test/package/` | A consumer of the installed package |

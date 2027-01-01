@@ -88,3 +88,26 @@ Newest first.
     write 8.3 MB/s, every file round trips.
   - The writer's choice cache (2c8900e): 58 of 58 tests, the conformance test
     run, CI green on nine jobs. Laptop writer 18.5 -> 78-89 MB/s (five runs).
+
+## The guides: writing a plugin, and parsing in your own code
+
+- `docs/writing-a-plugin.md`: the state kinds and their outcomes, actions,
+  moves, skip, byte sets and patterns, kinds and names, total grammars, every
+  configuration error with its fix, the writer's two rules, how to test a
+  plugin, and what a plugin cannot do.
+- `docs/parsing-in-your-own-code.md`: CMake, a grammar in one's own code,
+  parse_tree and reading the tree, a sink of one's own, write, Limits and the
+  Workspace, errors. It says plainly that the tree cannot be edited yet.
+- `docs/examples/settings.h`, the worked example, is compiled and run by
+  `parsetree/test/docs_test.cpp`: its tree, tiling and round trip over twelve
+  inputs, a sink of one's own, and the node limit.
+- Writing the example showed how strict the reversibility check is in
+  practice: three drafts were refused, each rightly (a line end both consumed
+  and not, with the same events). The guide records the fixes.
+- A fault found and fixed: the plugins target was installed as
+  `parsetree::parsetree_plugins`, while the build tree's alias was
+  `parsetree::plugins`. It now sets `EXPORT_NAME plugins`, and the package test
+  parses and writes back with the installed JSON plugin.
+- Gates: 62/62 tests; `tools/ci.sh check` 32 files with the header block, 31
+  formatted; `tools/ci.sh package` passes.
+

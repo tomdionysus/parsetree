@@ -1,0 +1,293 @@
+# Writing a parser plugin
+
+A plugin is a grammar: a set of states, written as C++ types, that the compiler
+turns into constant tables. It has no code of its own. There are no callbacks, no
+hooks and no hand-written scanners. Everything a plugin does is said with the
+parts on this page. The checks run at compile time, so a grammar that compiles
+is also one whose trees the writer can turn back into their source.
+
+The worked example is [`examples/settings.h`](examples/settings.h), a grammar for
+`name = value` files. `parsetree/test/docs_test.cpp` compiles it and runs it, so
+what this page says about it is tested. The JSON plugin,
+`plugins/include/parsetree/plugins/json.h`, is the full-sized example.
+
+## The parts
+
+The parser is always in one state. Each state does one kind of work at the
+cursor and then reports an *outcome*. For each outcome the grammar gives one
+*arm*:
+
+```cpp
+outcome >> action... >> move
+```
+
+An arm's *actions* send events to the tree. Its *move* says where the parse goes
+next. Whitespace and comments go in a state's *skip*, and the parser reads them
+before the state's own work.
+
+### The five kinds of state
+
+| Kind | Reads | Outcomes, in this order |
+| --- | --- | --- |
+| `Match` | The longest of its keys, from a trie | `on(keys...)` once per key set, then `no_match`, `end` |
+| `Until` | Everything up to the first of its terminators | `on(terminators...)` once per set, then `end` |
+| `Span` | A run of bytes from one byte set | `matched`, `no_match`, `end` |
+| `Pattern` | The longest match of a pattern | `matched`, `no_match`, `end` |
+| `Take` | A fixed number of bytes, or the number in a register | `done`, `end` |
+
+What each outcome means:
+
+- `Match`:
+  - An `on(...)` outcome means one of its keys matched, and the cursor moves
+    past that key.
+  - `no_match` means none matched, and nothing is consumed.
+  - `end` means the input ran out first.
+  - `static constexpr ByteSet boundary` keeps a key from matching when its last
+    byte and the byte after it are both in the set. With a word boundary, `if`
+    does not match the start of `iffy`, and the state reports `no_match`; it
+    does not fall back to a shorter key.
+  - `static constexpr bool fold = true` matches ASCII letters in either case.
+- `Until`:
+  - An `on(...)` outcome means its terminator was found. The state's text is
+    what lies before the terminator, and the cursor moves past the terminator.
+  - `end` means the input ran out, and the text is the rest of the input.
+  - `static constexpr int escape = '\\'` makes the byte after the escape
+    content, so `\"` does not end a string.
+- `Span`:
+  - `matched` means at least `min` bytes of the set were read. `min` defaults
+    to 1, and `static constexpr std::uint32_t min = 0` lets the run be empty.
+  - `no_match` means fewer than `min` were found, and nothing is consumed.
+  - `end` means fewer than `min` were found because the input ran out.
+  - With `min = 0`, `matched` is the only outcome that can happen. The other two
+    still need arms.
+- `Pattern`:
+  - `matched` is the longest match.
+  - `no_match` consumes nothing.
+  - `end` takes the rest of the input when the input runs out partway through a
+    match.
+  - A pattern that can match nothing always matches.
+- `Take`:
+  - `done` means the count was read.
+  - `end` means the input ran out first.
+
+Every outcome needs exactly one arm, including outcomes that cannot happen at
+that point in the grammar. `stop()` is the usual arm for those.
+
+A state is a struct:
+
+```cpp
+struct Value : Span {
+  static constexpr auto skip = spaces;           // optional
+  static constexpr std::uint32_t min = 0;        // an option of Span
+  static constexpr auto rule = span(line_bytes,
+      matched  >> leaf(Kind::value) >> close() >> go<Line>(),
+      no_match >> stop(),
+      end      >> stop());
+};
+```
+
+Each kind has its own rule function:
+
+- `match(arms...)`
+- `until(arms...)`
+- `span(set, arms...)`
+- `take(count, arms...)`, where `count` is a number or `reg(i)`
+- `pattern(p, arms...)`
+
+### Actions
+
+| Action | Event |
+| --- | --- |
+| `open(Kind::k)` | Opens a node of kind `k` |
+| `leaf(Kind::k)` | A leaf of kind `k` holding the state's text (it may be empty) |
+| `close()` | Closes the innermost open node |
+| `set(reg(i), v)` | Sets register `i` to `v` |
+| `capture(reg(i))` | Sets register `i` to the state's text read as a decimal number |
+| `length(reg(i))` | Sets register `i` to the length of the state's text |
+
+- The state's text depends on the kind of state:
+  - a `Match`: the key;
+  - an `Until`: the content before the terminator;
+  - a `Span`, `Pattern` or `Take`: what it read.
+- Text the state consumed that no leaf holds is sent as a *literal*. An until's
+  terminator is sent as a literal.
+- Registers are unsigned 64-bit, 0 to 255. A `Take` reads its count from one,
+  which is how length-prefixed data is parsed. `engine_test.cpp` has a
+  netstring grammar that does this.
+
+### Moves
+
+| Move | Goes |
+| --- | --- |
+| `go<S>()` | To state `S` |
+| `call<S, R>()` | To `S`, and pushes `R`. The next `ret()` continues in `R` |
+| `ret()` | To the state the last `call` pushed. With nothing pushed, the parse stops |
+| `stop()` | Ends the parse |
+
+Nested structure uses `call` and `ret`. A JSON array calls `Value` for each
+element, and `Value`'s arms end in `ret()`. How deep the calls may go is a
+limit the caller sets, not the grammar (see
+[parsing in your own code](parsing-in-your-own-code.md)). Nodes still open when
+the parse stops are closed at the end of the input.
+
+### Skip: whitespace and comments
+
+```cpp
+inline constexpr SkipRule between = skip(bytes(" \t\r\n"), comment("#", "\n"));
+```
+
+- Before a state does its own work, the parser reads bytes from the set, and
+  any comments, in any order.
+- Everything it reads is *trivia*.
+- A state can have up to four comment forms.
+- A comment whose close is never found runs to the end of the input.
+- Different states can skip different things. The example's `Line` skips line
+  ends, while `Value` skips only spaces, so a value cannot run onto the next
+  line.
+
+### Byte sets and patterns
+
+- Byte sets:
+  - `bytes("abc")` and `range('a', 'z')` build sets;
+  - `|` joins two sets, `-` takes one from another, and `~` gives every byte
+    not in a set;
+  - `~ByteSet{}` is every byte.
+- Patterns:
+  - a string literal, a byte set, `sequence(...)`, `either(...)`,
+    `optional(p)`, `zero_or_more(p)` and `one_or_more(p)`;
+  - they compile to a DFA, and a DFA may have at most 65534 states.
+
+This is JSON's number, from RFC 8259:
+
+```cpp
+inline constexpr auto number =
+    sequence(optional("-"), either("0", sequence(range('1', '9'), zero_or_more(digit))),
+             optional(sequence(".", one_or_more(digit))),
+             optional(sequence(bytes("eE"), optional(bytes("+-")), one_or_more(digit))));
+```
+
+## Kinds and their names
+
+A plugin's node kinds are an enum, with a name for each kind:
+
+```cpp
+enum class Kind : std::uint16_t { setting, name, value, error };
+
+template <>
+struct parsetree::KindNames<example::settings::Kind> {
+  static constexpr std::array<std::string_view, 4> names{"setting", "name", "value", "error"};
+};
+```
+
+There can be from 1 to 0xFFFE kinds. 0xFFFF is the root.
+
+## The grammar
+
+```cpp
+inline constexpr auto grammar = parsetree::grammar<Kind, Line, Name, Equals, Value, Junk>();
+```
+
+The first state is where the parse starts. A state can name a state declared
+after it. `struct Name;` declares it first, and the grammar then defines them
+in any order. Include `parsetree/plugin.h`.
+
+## Bad input: a total grammar
+
+Bad input never makes the parser throw. A plugin should make every input give a
+tree: text the grammar cannot place goes into an error leaf, and the parse goes
+on. The example does this in three places:
+
+- A line that starts with a byte that cannot start a name goes to `Junk`. `Junk`
+  holds the rest of the line in an `error` leaf.
+- A name with no `=` after it is a setting with no value.
+- A `=` with nothing after it gives an empty `value` leaf, because `Value` has
+  `min = 0`.
+
+JSON goes further: it has kinds for a missing part (`missing`), an unclosed
+bracket (`unclosed`) and input that ends partway through (`truncated`).
+
+Nothing enforces totality. A grammar can `stop()` at the first thing it does not
+expect, and the parse then ends early. The test for it is below.
+
+## What the compiler checks
+
+`grammar<>()` runs these checks while it compiles. Each failure is a compile
+error that names the reason in a `configuration_error` call; read the note "in
+call to" for the state and outcome numbers. States are numbered from 0, in the
+order given to `grammar<>()`. Outcomes are numbered in the order of the table
+above.
+
+| Reason | What it means and the usual fix |
+| --- | --- |
+| an outcome this kind of state does not have | For example, `matched` in a `Match`. Use that kind's outcomes |
+| a state leaves an outcome without a transition | Give every outcome an arm, even one that cannot happen |
+| an outcome given two transitions | One arm per outcome |
+| an empty key / a key given twice in one state / an empty terminator | What it says |
+| a comment with an empty opening or close | Both must be non-empty |
+| a register number over 255 | Registers are 0 to 255 |
+| a node kind outside 0 to 0xFFFE / an open or leaf names a kind the plugin's name table does not have | The enum and `KindNames` must agree |
+| a pattern with an empty byte set / a pattern whose DFA has more than 65534 states | Simplify the pattern |
+| a state the parse can never enter | Remove it, or reach it |
+| a cycle of transitions none of which need consume a byte | A loop that could spin forever without reading. Often a `min = 0` span, or a `no_match` arm, that leads back to where it started |
+| a close on a path where no node of the plugin's is open | Some path reaches a `close()` with nothing open |
+| an outcome consumes text no leaf holds and the grammar does not fix | See the writer's rules below |
+| two outcomes of a state may begin with the same tree event, so the writer cannot tell which was taken | See the writer's rules below |
+| the reversibility check ran out of room | The grammar is too large for the check's tables. Report it |
+
+### The writer's rules
+
+The writer turns a tree back into text. It runs the grammar again, reading the
+tree's events instead of bytes. That works only when two things are true:
+
+1. **All consumed text can be rebuilt.** Each byte a state consumes must be in a
+   leaf, or be fixed by the grammar: a key set, or an until's terminator set,
+   of exactly one entry, not folded when it holds letters. The text of a `Span`, `Pattern`,
+   `Take` or `Until` is not fixed, so it needs a leaf. A key set of several keys
+   needs one too. `on("true", "false") >> leaf(Kind::boolean)` is fine, but the
+   same arm without the leaf is refused.
+2. **Outcomes can be told apart by their events.** Say two outcomes of one state
+   send the same events, and one consumes text the other does not. The writer
+   then cannot know whether to write that text. The example met this while it
+   was being written:
+   - `Equals` once had `on("\n") >> close()` beside `end >> close()`. Both send
+     only a close, so the writer could not tell whether a line end belonged
+     there.
+   - `Value` once closed a setting with no leaf at the end of the input, and a
+     setting with no `=` at all looked the same.
+
+   The check looks ahead through the events that follow, so outcomes differ as
+   long as their events differ somewhere.
+
+   The fixes used here:
+   - Let the byte be trivia, as `Line`'s skip takes the line end.
+   - Send a different event, such as a leaf of another kind.
+   - Make the outcome impossible, as `min = 0` does.
+
+## Testing a plugin
+
+Tests should come from the format's standard, not from what the plugin does
+today. Three properties hold for every input, and `docs_test.cpp` tests them for
+the example:
+
+- **It tiles.**
+  - The sink's `leaf`, `literal` and `trivia` events cover the input in order,
+    with no gap and no overlap.
+  - `Result::position` is the input's length.
+  - A sink that checks this takes about a dozen lines (`Tiling` in the test).
+- **It round-trips.** `write<G>` gives back the input byte for byte.
+- **It gives the expected tree.** Check the kinds and texts of the nodes for
+  inputs taken from the standard, good and bad.
+
+Bad input and input cut short matter most. JSON's tests run the
+JSONTestSuite's files; see `parsetree/test/json_test.cpp`.
+
+## What a plugin cannot do
+
+- **Run code.** If a format needs something the state kinds cannot say, the
+  answer is a new general state kind or table in the engine, available to every
+  plugin, or nothing.
+- **Look back, or run a second pass.** The parse is one pass, forward.
+- **Keep context beyond the call stack and the registers.** For example,
+  matching a closing tag's name against its opening tag is not possible yet.
+  Indentation-sensitive formats such as YAML will need more general machinery
+  than exists today. What that is will be worked out with the YAML plugin.
