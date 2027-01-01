@@ -717,6 +717,7 @@ struct Ahead {
   ByteSet next{};
   bool end = false;
   constexpr bool impossible() const { return next.empty() && !end; }
+  friend constexpr bool operator==(const Ahead&, const Ahead&) = default;
   constexpr bool within(const Ahead& o) const { return (next - o.next).empty() && (!end || o.end); }
   friend constexpr Ahead operator|(Ahead a, const Ahead& b) {
     a.next = a.next | b.next;

@@ -16,6 +16,7 @@
 // next event (an open or a leaf of a kind, a close, or the end), following calls and, for ret, the return
 // stack; the outcome no_match only when no other outcome's path fits.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -77,8 +78,41 @@ class Writer {
   };
   // The states a search has been through, with what may lie ahead of each: a state is searched again only
   // when more may lie ahead of it than before, as in the check.
+  enum class Read : std::uint8_t { not_read, top, deeper };
   struct Seen {
     std::array<detail::Ahead, N> ahead{};
+    // How the search read the writer's own return stack: not at all, its top frame only (or that it is
+    // empty), or further down.
+    Read read = Read::not_read;
+    std::uint32_t depth = 0;  // the writer's depth when the search began
+  };
+
+  // The outcomes chosen so far in this write, by state, what lay ahead, the event and, when the search read
+  // it, the return stack's top frame: the choice is the same whenever these are. A choice whose search read
+  // further down the stack, or found it empty, is not kept.
+  struct Choice {
+    detail::Ahead here;
+    detail::Ahead after;
+    Type type;
+    std::uint16_t kind;
+    bool keyed;         // whether top is part of the key
+    std::uint32_t top;  // the return stack's top frame, none when it is empty
+    std::uint32_t outcome = none;
+  };
+  static constexpr std::uint32_t ways = 4;
+  struct Choices {
+    std::array<std::array<Choice, ways>, N> at{};
+    std::array<std::uint8_t, N> fill{};
+    const Choice* find(std::uint32_t s, const detail::Ahead& here, const Event& e, std::uint32_t top) const {
+      for (const Choice& c : at[s]) {
+        if (c.outcome != none && c.type == e.type && c.kind == e.kind && (!c.keyed || c.top == top) && c.here == here) return &c;
+      }
+      return nullptr;
+    }
+    void keep(std::uint32_t s, const detail::Ahead& here, const Event& e, bool keyed, std::uint32_t top, std::uint32_t o, const detail::Ahead& after) {
+      at[s][fill[s]] = Choice{here, after, e.type, e.kind, keyed, top, o};
+      fill[s] = static_cast<std::uint8_t>((fill[s] + 1) % ways);
+    }
   };
 
  public:
@@ -95,6 +129,7 @@ class Writer {
     std::uint32_t idle = 0;
     std::uint32_t s = 0;
     detail::Ahead ahead = detail::anything;
+    Choices choices{};
 
     while (s < N) {
       const StateEntry& st = G.states[s];
@@ -107,23 +142,34 @@ class Writer {
       // Only the outcomes the parse could have taken here are weighed, as the check weighed them.
       const detail::Ahead here = detail::after_skip(G, st.skip, ahead);
       const Event e = events.peek();
-      const std::uint32_t fallback = no_match_of(st);
       std::uint32_t o = none;
-      for (std::uint32_t i = 0; i < st.outcome_count && o == none; ++i) {
-        detail::Ahead after{};
-        if (i == fallback || !detail::step(G, st, i, here, after)) continue;
-        Seen seen{};
-        if (begins(st.outcomes + i, e, Stack{returns, depth, nullptr}, after, seen)) {
-          o = i;
-          ahead = after;
+      const std::uint32_t top = depth == 0 ? none : returns[depth - 1];
+      if (const Choice* c = choices.find(s, here, e, top)) {
+        o = c->outcome;
+        ahead = c->after;
+      } else {
+        const std::uint32_t fallback = no_match_of(st);
+        Read read = Read::not_read;
+        for (std::uint32_t i = 0; i < st.outcome_count && o == none; ++i) {
+          detail::Ahead after{};
+          if (i == fallback || !detail::step(G, st, i, here, after)) continue;
+          Seen seen{};
+          seen.depth = depth;
+          const bool found = begins(st.outcomes + i, e, Stack{returns, depth, nullptr}, after, seen);
+          read = std::max(read, seen.read);
+          if (found) {
+            o = i;
+            ahead = after;
+          }
         }
-      }
-      if (o == none && fallback != none && detail::step(G, st, fallback, here, ahead)) o = fallback;
-      if (o == none) return false;
-      // An outcome that is one choice with the one taken may be the one the parse took: either may lie ahead.
-      for (std::uint32_t i = 0; i < st.outcome_count; ++i) {
-        detail::Ahead after{};
-        if (i != o && detail::one_choice(G, st, o, i) && detail::step(G, st, i, here, after)) ahead = ahead | after;
+        if (o == none && fallback != none && detail::step(G, st, fallback, here, ahead)) o = fallback;
+        if (o == none) return false;
+        // An outcome that is one choice with the one taken may be the one the parse took: either may lie ahead.
+        for (std::uint32_t i = 0; i < st.outcome_count; ++i) {
+          detail::Ahead after{};
+          if (i != o && detail::one_choice(G, st, o, i) && detail::step(G, st, i, here, after)) ahead = ahead | after;
+        }
+        if (read != Read::deeper) choices.keep(s, here, e, read == Read::top, top, o, ahead);
       }
 
       const Transition& t = G.transitions[st.outcomes + o];
@@ -206,6 +252,8 @@ class Writer {
     }
     if (tr.move == MoveKind::ret) {
       if (rs.pushed != nullptr) return state_begins(rs.pushed->state, e, Stack{rs.base, rs.depth, rs.pushed->below}, c, seen);
+      // The top frame, or an empty stack, may key a kept choice; a frame further down may not.
+      seen.read = std::max(seen.read, rs.depth == seen.depth ? Read::top : Read::deeper);
       if (rs.depth > 0) return state_begins(rs.base[rs.depth - 1], e, Stack{rs.base, rs.depth - 1, nullptr}, c, seen);
     }
     return e.type == Type::finished;
