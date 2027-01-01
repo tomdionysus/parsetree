@@ -33,7 +33,7 @@ class Writer {
   using M = std::remove_cvref_t<decltype(G)>;
   static constexpr std::uint32_t N = M::state_count;
 
-  enum class Type : std::uint8_t { open, leaf, close, end };
+  enum class Type : std::uint8_t { open, leaf, close, finished };
   struct Event {
     Type type;
     std::uint16_t kind;
@@ -49,7 +49,7 @@ class Writer {
     Event peek() const {
       if (next != none) return Event{tree.is_leaf(next) ? Type::leaf : Type::open, tree[next].kind, next};
       if (parent != tree.root()) return Event{Type::close, 0, parent};
-      return Event{Type::end, 0, none};
+      return Event{Type::finished, 0, none};
     }
     void advance() {
       const Event e = peek();
@@ -156,7 +156,7 @@ class Writer {
         s = N;
       }
     }
-    return events.peek().type == Type::end;
+    return events.peek().type == Type::finished;
   }
 
  private:
@@ -198,7 +198,7 @@ class Writer {
       if (rs.pushed != nullptr) return state_begins(rs.pushed->state, e, Stack{rs.base, rs.depth, rs.pushed->below}, visited);
       if (rs.depth > 0) return state_begins(rs.base[rs.depth - 1], e, Stack{rs.base, rs.depth - 1, nullptr}, visited);
     }
-    return e.type == Type::end;
+    return e.type == Type::finished;
   }
 
   static bool state_begins(std::uint32_t s, const Event& e, Stack rs, Visited& visited) {
