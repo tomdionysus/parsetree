@@ -22,6 +22,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <vector>
 
 #include "parsetree/core.h"
 
@@ -811,26 +812,33 @@ constexpr Flow<M> flow(const M& m) {
   Flow<M> f{};
   f.in[0] = anything;
   f.add_ret(0, M::state_count);
-  for (bool changed = true; changed;) {
-    changed = false;
+  // A state is looked at again only when what may lie ahead of it, or where it may return to, has grown.
+  std::array<bool, M::state_count> dirty{};
+  dirty[0] = true;
+  for (bool any = true; any;) {
+    any = false;
     for (std::uint32_t s = 0; s < M::state_count; ++s) {
-      if (f.in[s].impossible()) continue;
+      if (!dirty[s]) continue;
+      dirty[s] = false;
       const StateEntry& st = m.states[s];
       const Ahead a = after_skip(m, st.skip, f.in[s]);
+      auto grew = [&](std::uint32_t to, bool g) {
+        if (g) dirty[to] = true, any = any || to <= s;
+      };
       for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
         Ahead c{};
         if (!step(m, st, o, a, c)) continue;
         const Transition& t = m.transitions[st.outcomes + o];
         if (t.move == MoveKind::go) {
-          changed = f.enter(t.target, c) || changed;
-          changed = f.add_rets(t.target, s) || changed;
+          grew(t.target, f.enter(t.target, c));
+          grew(t.target, f.add_rets(t.target, s));
         } else if (t.move == MoveKind::call) {
-          changed = f.enter(t.target, c) || changed;
-          changed = f.add_ret(t.target, t.resume) || changed;
-          changed = f.add_rets(t.resume, s) || changed;
+          grew(t.target, f.enter(t.target, c));
+          grew(t.target, f.add_ret(t.target, t.resume));
+          grew(t.resume, f.add_rets(t.resume, s));
         } else if (t.move == MoveKind::ret) {
           for (std::uint32_t r = 0; r < M::state_count; ++r) {
-            if (f.ret_to(s, r)) changed = f.enter(r, c) || changed;
+            if (f.ret_to(s, r)) grew(r, f.enter(r, c));
           }
         }
       }
@@ -873,7 +881,9 @@ constexpr bool is_tree_action(const Action& a) { return a.kind == ActionKind::op
 template <class M>
 constexpr Events<M> first_events(const M& m, const Flow<M>& f, std::uint32_t s, std::uint32_t o, const Ahead& c, bool again) {
   constexpr std::uint32_t N = M::state_count;
-  constexpr std::size_t room = 4 * N + 64;
+  // The search holds only what it has reached, so a small grammar pays for little; a search that grows past
+  // room is a grammar too tangled to check.
+  constexpr std::size_t room = 64 * std::size_t{N} + 1024;
   struct Frame {
     std::uint32_t state = 0;
     std::uint32_t below = none;
@@ -892,17 +902,15 @@ constexpr Events<M> first_events(const M& m, const Flow<M>& f, std::uint32_t s, 
   };
   Events<M> out{};
   std::array<Ahead, N> seen{};
-  std::array<Frame, room> frames{};
-  std::array<Item, room> items{};
-  std::size_t nframes = 0;
-  std::size_t nitems = 0;
+  std::vector<Frame> frames;
+  std::vector<Item> items;
   if (!again) seen[s] = anything;
 
   auto visit = [&](std::uint32_t x, std::uint32_t frame, std::uint32_t base, const Ahead& a) {
     if (a.impossible() || a.within(seen[x])) return;
     seen[x] = seen[x] | a;
-    if (nitems == room) check_out_of_room(s);
-    items[nitems++] = Item{x, frame, base, seen[x]};
+    if (items.size() == room) check_out_of_room(s);
+    items.push_back(Item{x, frame, base, seen[x]});
   };
   auto follow = [&](const Path& p) {
     const Transition& t = m.transitions[p.transition];
@@ -915,9 +923,9 @@ constexpr Events<M> first_events(const M& m, const Flow<M>& f, std::uint32_t s, 
     if (t.move == MoveKind::go) {
       visit(t.target, p.frame, p.base, p.ahead);
     } else if (t.move == MoveKind::call) {
-      if (nframes == room) check_out_of_room(s);
-      frames[nframes] = Frame{t.resume, p.frame};
-      visit(t.target, static_cast<std::uint32_t>(nframes++), p.base, p.ahead);
+      if (frames.size() == room) check_out_of_room(s);
+      frames.push_back(Frame{t.resume, p.frame});
+      visit(t.target, static_cast<std::uint32_t>(frames.size() - 1), p.base, p.ahead);
     } else if (t.move == MoveKind::ret) {
       if (p.frame != none) {
         visit(frames[p.frame].state, frames[p.frame].below, p.base, p.ahead);
@@ -933,8 +941,9 @@ constexpr Events<M> first_events(const M& m, const Flow<M>& f, std::uint32_t s, 
   };
 
   follow(Path{m.states[s].outcomes + o, none, s, c});
-  while (nitems > 0) {
-    const Item it = items[--nitems];
+  while (!items.empty()) {
+    const Item it = items.back();
+    items.pop_back();
     const StateEntry& st = m.states[it.state];
     const Ahead a = after_skip(m, st.skip, it.ahead);
     for (std::uint32_t i = 0; i < st.outcome_count; ++i) {
@@ -982,15 +991,19 @@ constexpr void check_reversible(const M& m, const Flow<M>& f) {
     const StateEntry& st = m.states[s];
     const Ahead a = after_skip(m, st.skip, f.in[s]);
     const std::uint32_t fallback = no_match_outcome<M>(st);
+    // Each possible outcome's first events, once; then every pair of them.
+    std::vector<Events<M>> events(st.outcome_count);
+    std::vector<bool> possible(st.outcome_count);
     for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
       Ahead ao{};
-      if (!step(m, st, o, a, ao)) continue;
+      possible[o] = step(m, st, o, a, ao);
+      if (!possible[o]) continue;
       if (!text_kept(m, st, o)) text_not_in_the_tree(s, o);
-      const Events<M> eo = first_events(m, f, s, o, ao, o != fallback);
-      for (std::uint32_t p = o + 1; p < st.outcome_count; ++p) {
-        Ahead ap{};
-        if (!step(m, st, p, a, ap)) continue;
-        if (eo.meets(first_events(m, f, s, p, ap, p != fallback))) writer_cannot_tell_apart(s, o, p);
+      events[o] = first_events(m, f, s, o, ao, o != fallback);
+    }
+    for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+      for (std::uint32_t p = o + 1; p < st.outcome_count && possible[o]; ++p) {
+        if (possible[p] && events[o].meets(events[p])) writer_cannot_tell_apart(s, o, p);
       }
     }
   }
@@ -1112,22 +1125,28 @@ constexpr void check_balance(const M& m, const Flow<M>& f) {
   constexpr std::uint32_t N = M::state_count;
   constexpr std::int64_t never = std::int64_t{1} << 40;
   constexpr std::uint32_t rounds = 4 * N + 16;
+  // Each transition's effect on the depth, once: its lowest point and where it ends; and whether its outcome
+  // is possible.
   struct Effect {
     std::int64_t lowest = 0;
     std::int64_t net = 0;
+    bool possible = false;
   };
-  auto effect = [&](const Transition& t) {
-    Effect e{};
-    for (std::uint32_t i = t.actions; i < t.actions + t.action_count; ++i) {
-      if (m.actions[i].kind == ActionKind::open) ++e.net;
-      if (m.actions[i].kind == ActionKind::close) e.lowest = std::min(e.lowest, --e.net);
+  std::vector<Effect> effects(M::transition_count);
+  for (std::uint32_t s = 0; s < N; ++s) {
+    const StateEntry& st = m.states[s];
+    const Ahead a = after_skip(m, st.skip, f.in[s]);
+    for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+      const Transition& t = m.transitions[st.outcomes + o];
+      Effect& e = effects[st.outcomes + o];
+      Ahead c{};
+      e.possible = step(m, st, o, a, c);
+      for (std::uint32_t i = t.actions; i < t.actions + t.action_count; ++i) {
+        if (m.actions[i].kind == ActionKind::open) ++e.net;
+        if (m.actions[i].kind == ActionKind::close) e.lowest = std::min(e.lowest, --e.net);
+      }
     }
-    return e;
-  };
-  auto possible = [&](std::uint32_t s, std::uint32_t o) {
-    Ahead c{};
-    return step(m, m.states[s], o, after_skip(m, m.states[s].skip, f.in[s]), c);
-  };
+  }
   std::array<std::int64_t, N> low{};
   std::array<std::int64_t, N> back{};
   back.fill(never);
@@ -1137,9 +1156,9 @@ constexpr void check_balance(const M& m, const Flow<M>& f) {
     for (std::uint32_t s = 0; s < N; ++s) {
       const StateEntry& st = m.states[s];
       for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
-        if (!possible(s, o)) continue;
+        const Effect& e = effects[st.outcomes + o];
+        if (!e.possible) continue;
         const Transition& t = m.transitions[st.outcomes + o];
-        const Effect e = effect(t);
         std::int64_t l = e.lowest;
         std::int64_t b = never;
         if (t.move == MoveKind::ret) b = e.net;
@@ -1170,9 +1189,9 @@ constexpr void check_balance(const M& m, const Flow<M>& f) {
       if (at[s] == never) continue;
       const StateEntry& st = m.states[s];
       for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
-        if (!possible(s, o)) continue;
+        const Effect& e = effects[st.outcomes + o];
+        if (!e.possible) continue;
         const Transition& t = m.transitions[st.outcomes + o];
-        const Effect e = effect(t);
         if (at[s] + e.lowest < 0) close_with_nothing_open(s, o);
         auto lower = [&](std::uint32_t to, std::int64_t d) {
           if (d < at[to]) at[to] = d, unsettled = to;

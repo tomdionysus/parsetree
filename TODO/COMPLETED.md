@@ -62,3 +62,6 @@ Newest first.
     faults and a control) run at configure, each planted fix seen to fail the
     configure: 44 of 44; `tools/ci.sh check` (25 files) and `package` clean;
     CI green, nine jobs.
+  - The checks made cheaper: the least step limit at which JSON builds fell
+    from 225,280 to about 127,000; 44 of 44, compile-fail checks pass;
+    `tools/ci.sh check` and `package` clean.

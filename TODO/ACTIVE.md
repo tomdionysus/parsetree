@@ -17,12 +17,15 @@ has a source under `parsetree/test/compile_fail/`, run at configure. Handles
 waits for node types. Plugins name their kinds with `KindNames` (decision 38).
 
 Next, in order:
-1. Make the reversibility check cheaper (each state's first events once, not
-   once per pair of outcomes) before C99, rather than raising the step limit
-   (decision 37). JSON's checks take under 250,000 of Clang's 1,048,576 steps.
-2. JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers and
+1. JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers and
    strings, measurement on the cluster, and the speed target with the
    maintainer (decision 14).
+2. Before C99, measure the checks on a grammar of C99's size (decision 37).
+   JSON's take about 127,000 of Clang's 1,048,576 steps, down from 225,000:
+   flow is a worklist, balance and reversibility work out each transition's
+   facts and each outcome's first events once. Left, if C99 needs it: share
+   first events between the searches of one state. `build/steps.sh` (scratch,
+   untracked) finds the least step limit JSON builds at.
 
 Nobody waits on this session. The maintainer has yet to read the design (step 1
 goes on meanwhile) and will set the speed target once JSON is measured. Argus
