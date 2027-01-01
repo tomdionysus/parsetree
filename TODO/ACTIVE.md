@@ -74,16 +74,11 @@ next gains are smaller. Known weakness: the cache is on the stack at about
 320 bytes a state (7 KB for JSON); a grammar of C99's size wants it in the
 workspace instead.
 
-**Decision 46, nearly done:** `grammar<>()` is split into separate constant
-evaluations (detail and figures in `TODO/COMPLETED.md`). On the
-`build/check_cost` proxy (n copies of JSON's states with C99's 37 keywords; 3
-states and 19 a copy), the largest evaluation at 307 states is 385,025 to
-393,216 Clang steps, 37% of the default 1,048,576; it is check_balance, and it
-grows about linearly. The machine is byte for byte what the single evaluation
-built (JSON and the 79-state proxy compared). Left to do: measure GCC on the
-cluster (its limits: operations per evaluation, iterations of one loop
-(262,144), template depth (900)) on the 79- and 307-state proxies and JSON,
-under the claim board, one core at nice 19. Then C99.
+**Decision 46 is done** (detail in `TODO/COMPLETED.md`): `grammar<>()` is
+split into separate constant evaluations, and a proxy of 307 states builds
+within Clang's and GCC's defaults with at least twice the margin. **Next: the
+C99 plugin**, the hard slice first (the typedef ambiguity, declarators,
+precedence).
 
 Next, in order:
 0. After the plugins (decision 45): design tree editing.

@@ -152,3 +152,9 @@ against 11.4 and 12.0 s; JSON 3.74 to 4.10 s against 3.56 to 3.60 s (three
 runs, about 5% slower); 307 states 42.5 s (one run).
 Gates: 62/62 tests; the compile-time checks reject each of 8 faults; format
 check; package check.
+
+GCC 14.2 on corvus-mars (one core, nice 19, `-fsyntax-only`, the defaults):
+JSON 4 s, the 79-state proxy 12 s, the 307-state proxy 61 s, all compile. The
+307-state proxy also compiles with each limit halved, one at a time:
+`-fconstexpr-ops-limit=16777216`, `-fconstexpr-loop-limit=131072`,
+`-ftemplate-depth=450`. Decision 46 is done.
