@@ -1,0 +1,159 @@
+//
+// Parsetree - Structured Text to Trees and Back
+//
+// Copyright (C) 2027 Tom Cully <mail@tomcully.com>
+// Licensed under the MIT License - see LICENSE
+//
+
+#pragma once
+
+// JSON, RFC 8259, as a parsetree grammar. Every input yields a tree that tiles it: what does not fit is an
+// error node, a token the grammar expected and did not find is an empty missing leaf, a value cut off by
+// the end of input is an empty truncated leaf, and a string cut off by it is an unterminated leaf.
+//
+// Not yet: a number is a run of the bytes a number is made of, and a string's content is not checked for
+// control bytes or bad escapes. Both wait for the pattern state.
+
+#include <cstdint>
+
+#include "parsetree/plugin.h"
+
+namespace parsetree::plugins::json {
+
+enum class Kind : std::uint16_t {
+  object,
+  array,
+  member,
+  key,
+  string,
+  number,
+  literal_true,
+  literal_false,
+  literal_null,
+  error,
+  missing,
+  truncated,
+  unterminated,
+};
+
+namespace states {
+
+inline constexpr SkipRule whitespace = parsetree::skip(bytes(" \t\n\r"));
+inline constexpr ByteSet word = range('a', 'z') | range('A', 'Z') | range('0', '9');
+// The bytes that end a run of junk: whitespace and the structural bytes that close or separate.
+inline constexpr ByteSet stops = bytes(" \t\n\r,:]}");
+
+struct Document;
+struct After;
+struct Trailing;
+struct Value;
+struct Number;
+struct Junk;
+struct String;
+struct ArrayFirst;
+struct ArrayNext;
+struct ArrayJunk;
+struct ObjectFirst;
+struct ObjectNext;
+struct ObjectJunk;
+struct Member;
+struct KeyJunk;
+struct KeyString;
+struct Colon;
+struct MemberEnd;
+
+// The text is one value, then nothing but whitespace.
+struct Document : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr auto rule = match(no_match >> call<Value, After>(), end >> leaf(Kind::truncated) >> stop());
+};
+struct After : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr auto rule = match(no_match >> go<Trailing>(), end >> stop());
+};
+struct Trailing : Span {
+  static constexpr auto rule = span(~bytes(" \t\n\r"), matched >> leaf(Kind::error) >> go<After>(), no_match >> stop(), end >> stop());
+};
+
+// A match that runs out of input partway through a key has consumed nothing: the number and junk states
+// that follow take those bytes.
+struct Value : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr ByteSet boundary = word;
+  static constexpr auto rule =
+      match(on("{") >> open(Kind::object) >> go<ObjectFirst>(), on("[") >> open(Kind::array) >> go<ArrayFirst>(), on("\"") >> go<String>(),
+            on("true") >> leaf(Kind::literal_true) >> ret(), on("false") >> leaf(Kind::literal_false) >> ret(), on("null") >> leaf(Kind::literal_null) >> ret(),
+            no_match >> go<Number>(), end >> go<Number>());
+};
+struct Number : Span {
+  static constexpr auto rule =
+      span(bytes("-+.eE") | range('0', '9'), matched >> leaf(Kind::number) >> ret(), no_match >> go<Junk>(), end >> leaf(Kind::truncated) >> ret());
+};
+struct Junk : Span {
+  static constexpr auto rule =
+      span(~stops, matched >> leaf(Kind::error) >> ret(), no_match >> leaf(Kind::missing) >> ret(), end >> leaf(Kind::truncated) >> ret());
+};
+struct String : Until {
+  static constexpr int escape = '\\';
+  static constexpr auto rule = until(on("\"") >> leaf(Kind::string) >> ret(), end >> leaf(Kind::unterminated) >> ret());
+};
+
+struct ArrayFirst : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr auto rule = match(on("]") >> close() >> ret(), no_match >> call<Value, ArrayNext>(), end >> leaf(Kind::truncated) >> close() >> ret());
+};
+struct ArrayNext : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr auto rule =
+      match(on(",") >> call<Value, ArrayNext>(), on("]") >> close() >> ret(), no_match >> go<ArrayJunk>(), end >> leaf(Kind::truncated) >> close() >> ret());
+};
+// Bytes an array cannot hold here, up to the next separator; whatever follows the separator is parsed.
+struct ArrayJunk : Span {
+  static constexpr auto rule = span(~bytes(" \t\n\r,]"), matched >> leaf(Kind::error) >> go<ArrayNext>(), no_match >> go<ArrayNext>(), end >> go<ArrayNext>());
+};
+
+struct ObjectFirst : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr auto rule = match(on("}") >> close() >> ret(), no_match >> call<Member, ObjectNext>(), end >> leaf(Kind::truncated) >> close() >> ret());
+};
+struct ObjectNext : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr auto rule =
+      match(on(",") >> call<Member, ObjectNext>(), on("}") >> close() >> ret(), no_match >> go<ObjectJunk>(), end >> leaf(Kind::truncated) >> close() >> ret());
+};
+// Bytes an object cannot hold here, up to the next separator.
+struct ObjectJunk : Span {
+  static constexpr auto rule =
+      span(~bytes(" \t\n\r,}"), matched >> leaf(Kind::error) >> go<ObjectNext>(), no_match >> go<ObjectNext>(), end >> go<ObjectNext>());
+};
+
+// A member is a key, a colon and a value, each of which may be missing.
+struct Member : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr auto rule =
+      match(on("\"") >> open(Kind::member) >> go<KeyString>(), no_match >> open(Kind::member) >> go<KeyJunk>(), end >> leaf(Kind::truncated) >> ret());
+};
+struct KeyJunk : Span {
+  static constexpr auto rule = span(~stops, matched >> leaf(Kind::error) >> go<Colon>(), no_match >> leaf(Kind::missing) >> go<Colon>(),
+                                    end >> leaf(Kind::truncated) >> close() >> ret());
+};
+struct KeyString : Until {
+  static constexpr int escape = '\\';
+  static constexpr auto rule = until(on("\"") >> leaf(Kind::key) >> go<Colon>(), end >> leaf(Kind::unterminated) >> close() >> ret());
+};
+struct Colon : Match {
+  static constexpr auto skip = whitespace;
+  static constexpr auto rule = match(on(":") >> call<Value, MemberEnd>(), no_match >> leaf(Kind::missing) >> call<Value, MemberEnd>(), end >> close() >> ret());
+};
+struct MemberEnd : Match {
+  static constexpr auto rule = match(no_match >> close() >> ret(), end >> close() >> ret());
+};
+
+}  // namespace states
+
+inline constexpr auto grammar =
+    parsetree::grammar<Kind, states::Document, states::After, states::Trailing, states::Value, states::Number, states::Junk, states::String, states::ArrayFirst,
+                       states::ArrayNext, states::ArrayJunk, states::ObjectFirst, states::ObjectNext, states::ObjectJunk, states::Member, states::KeyJunk,
+                       states::KeyString, states::Colon, states::MemberEnd>();
+
+}  // namespace parsetree::plugins::json

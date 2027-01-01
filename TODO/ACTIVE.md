@@ -7,19 +7,26 @@
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
 
-Committed and pushed, under `parsetree/include/parsetree/`: `core.h` (`none`,
-`ByteSet`), `limits.h` (`Limits`, `Workspace`, `Result`), `tree.h` (the 24-byte
-`Node`, `Tree`, the `TreeBuilder` sink: an open node's length field holds its
-last child, so the builder has no stack), `grammar.h` (the plugin spelling and
-`grammar<Kind, States...>()`, which builds the machine as flat constexpr tables;
-totality, duplicate keys and unlisted states are compile errors through
-`configuration_error`), `engine.h` (`parse<G>(input, workspace, sink)`), with
-`engine_test.cpp` (match, until, take, skip, call and ret, the limits) and
-`tree_test.cpp`: `./build/parsetree_tests` passes 28 of 28, warnings as errors,
-`tools/ci.sh check` clean. Still to write:
-`plugin.h` (the dev header), `parsetree.h` (the consumer header), the JSON plugin
-under `plugins/include/parsetree/plugins/json.h` with an INTERFACE target
-`parsetree_plugins`, and the tests.
+Committed and pushed: under `parsetree/include/parsetree/`, `core.h`, `limits.h`,
+`tree.h` (the `TreeBuilder` sink has no stack: an open node's length field holds
+its last child), `grammar.h` (the plugin spelling; `grammar<Kind, States...>()`
+builds flat constexpr tables; totality, duplicate keys and unlisted states are
+compile errors), `engine.h` (`parse<G>(input, workspace, sink)`), `plugin.h`
+(the dev header), `parsetree.h` (the consumer header, with `parse_tree<G>`); the
+JSON plugin `plugins/include/parsetree/plugins/json.h` in the INTERFACE target
+`parsetree_plugins` (installed and exported); tests `engine_test.cpp`,
+`tree_test.cpp`, `json_test.cpp` (expected trees, the error kinds, a tiling
+audit sink over edge inputs and the two JSON data files, which parse with no
+error node). Gate: `./build/parsetree_tests` 41 of 41, warnings as errors,
+AppleClang 17 and GCC 14 (syntax, on corvus-saturn); `tools/ci.sh check` and
+`package` clean. CI green on 0a759d2 (nine jobs).
+
+Next, in order: (3) the writer and round trip, and with them the
+reversibility check (LL(1) over tree events); (4) the other compile-time checks
+(reachability, progress, balance, handles, kinds) and compile-fail tests;
+(5) JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers
+and strings, measurement on the cluster, and the speed target with the
+maintainer (decision 14).
 
 Semantics settled while writing (to go into the design, section 3 and 4, when the
 engine passes):
@@ -36,8 +43,8 @@ engine passes):
 - The boundary applies only to a key whose last byte is in the boundary set, so
   `{` followed by a letter still matches.
 - `until` consumes its content and the terminator; the content is the token (a
-  leaf if the transition says so); the terminator is a literal emitted after the
-  actions. At one position the terminator written first wins. The escape byte
+  leaf if the transition says so); the terminator is a literal (see the event
+  order below). At one position the terminator written first wins. The escape byte
   makes the next byte ordinary.
 - A skip rule runs before the state and its trivia stays consumed on `no_match`.
 - Events come in source order, nesting kept: a token with no `leaf` action is a
@@ -47,11 +54,14 @@ engine passes):
   empty return stack stops.
 - Reversibility, as it will be checked: LL(1) over tree events (open of a kind,
   leaf of a kind, close, end of stream), following calls with the return stack
-  at run time. The JSON plugin's error kinds are chosen to keep those sets apart:
-  `error` (bytes that do not fit), `missing` (an expected token absent, empty),
-  `truncated` (a value absent at the end of input), `unterminated` (a string or
-  key cut off by the end); a malformed member is an interior `error` node; a
-  junk run after a member or element is an `error` leaf of at least one byte.
+  at run time. The JSON plugin's error kinds keep those sets apart: `error` (a
+  leaf of bytes that do not fit; a bad key is an error leaf in its member),
+  `missing` (an empty leaf for an absent key, colon or value), `truncated` (an
+  empty leaf where the end of input cut off a value, element or member; a
+  container cut off gets one after its last child, so `[1` and `[1,` differ),
+  `unterminated` (a string or key cut off by the end). A match that runs out of
+  input partway through a key consumed nothing: JSON sends that to the number
+  and junk states, so `tru` is an error leaf.
 
 Next, in order:
 

@@ -1,0 +1,184 @@
+//
+// Parsetree - Structured Text to Trees and Back
+//
+// Copyright (C) 2027 Tom Cully <mail@tomcully.com>
+// Licensed under the MIT License - see LICENSE
+//
+
+// The JSON plugin: the trees RFC 8259's grammar gives, the error nodes of the design, section 8, and the
+// tiling invariant of section 6 over the JSON test data.
+
+#include "parsetree/plugins/json.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+
+#include "parsetree/parsetree.h"
+
+namespace {
+
+using namespace parsetree;
+namespace json = parsetree::plugins::json;
+
+constexpr std::array<const char*, 13> names = {"obj", "arr", "mem", "key", "str", "num", "true", "false", "null", "err", "miss", "trunc", "unterm"};
+
+void render(const Tree& tree, std::uint32_t n, std::string& out) {
+  const Node& node = tree[n];
+  if (tree.is_leaf(n)) {
+    out += names[node.kind];
+    out += "'";
+    out += tree.text(n);
+    out += "'";
+    return;
+  }
+  out += "(";
+  out += names[node.kind];
+  for (std::uint32_t c = node.first_child; c != none; c = tree[c].next_sibling) {
+    out += " ";
+    render(tree, c, out);
+  }
+  out += ")";
+}
+
+// The top-level nodes, each rendered, space-separated.
+std::string parse(std::string_view input) {
+  Workspace ws;
+  Tree tree;
+  const Result res = parse_tree<json::grammar>(input, ws, tree);
+  EXPECT_TRUE(res.completed());
+  EXPECT_EQ(res.position, input.size());
+  std::string out;
+  for (std::uint32_t c = tree[0].first_child; c != none; c = tree[c].next_sibling) {
+    if (!out.empty()) out += " ";
+    render(tree, c, out);
+  }
+  return out;
+}
+
+TEST(Json, Scalars) {
+  EXPECT_EQ(parse("true"), "true'true'");
+  EXPECT_EQ(parse(" false "), "false'false'");
+  EXPECT_EQ(parse("null"), "null'null'");
+  EXPECT_EQ(parse("-12.5e+3"), "num'-12.5e+3'");
+  EXPECT_EQ(parse("\"a\\\"b\""), "str'a\\\"b'");
+  EXPECT_EQ(parse("\"\""), "str''");
+}
+
+TEST(Json, Arrays) {
+  EXPECT_EQ(parse("[]"), "(arr)");
+  EXPECT_EQ(parse("[ 1 , [true] ,\"x\"]"), "(arr num'1' (arr true'true') str'x')");
+}
+
+TEST(Json, Objects) {
+  EXPECT_EQ(parse("{}"), "(obj)");
+  EXPECT_EQ(parse("{\"a\": 1, \"b\" : {\"c\":null}}"), "(obj (mem key'a' num'1') (mem key'b' (obj (mem key'c' null'null'))))");
+}
+
+TEST(Json, AnInteriorNodeRunsFromItsFirstTokenToItsLast) {
+  Workspace ws;
+  Tree tree;
+  const std::string_view input = " { \"a\" : [ 1 ] } ";
+  parse_tree<json::grammar>(input, ws, tree);
+  const std::uint32_t object = tree[0].first_child;
+  EXPECT_EQ(tree.text(object), "{ \"a\" : [ 1 ] }");
+  EXPECT_EQ(tree.text(tree[object].first_child), "\"a\" : [ 1 ]");
+}
+
+TEST(Json, AWordWithAKeyAsItsPrefixIsAnError) {
+  EXPECT_EQ(parse("truex"), "err'truex'");
+  EXPECT_EQ(parse("[nulls]"), "(arr err'nulls')");
+}
+
+TEST(Json, BytesAfterTheValueAreErrors) { EXPECT_EQ(parse("1 2 ]"), "num'1' err'2' err']'"); }
+
+TEST(Json, AMissingValueIsAnEmptyMissingLeaf) {
+  EXPECT_EQ(parse("[1,,2]"), "(arr num'1' miss'' num'2')");
+  EXPECT_EQ(parse("{\"a\":}"), "(obj (mem key'a' miss''))");
+}
+
+TEST(Json, AMissingColonOrKeyIsAnEmptyMissingLeaf) {
+  EXPECT_EQ(parse("{\"a\" 1}"), "(obj (mem key'a' miss'' num'1'))");
+  EXPECT_EQ(parse("{:1}"), "(obj (mem miss'' num'1'))");
+}
+
+TEST(Json, ABadKeyIsAnErrorInItsMember) { EXPECT_EQ(parse("{a:1}"), "(obj (mem err'a' num'1'))"); }
+
+TEST(Json, JunkBetweenElementsIsAnError) {
+  EXPECT_EQ(parse("[1 2]"), "(arr num'1' err'2')");
+  EXPECT_EQ(parse("[1}]"), "(arr num'1' err'}')");
+  EXPECT_EQ(parse("{\"a\":1 ]}"), "(obj (mem key'a' num'1') err']')");
+}
+
+TEST(Json, TheEndOfInputIsTruncated) {
+  EXPECT_EQ(parse(""), "trunc''");
+  EXPECT_EQ(parse("[1"), "(arr num'1' trunc'')");
+  EXPECT_EQ(parse("[1,"), "(arr num'1' trunc'' trunc'')");
+  EXPECT_EQ(parse("{\"a\""), "(obj (mem key'a') trunc'')");
+  EXPECT_EQ(parse("{\"a\":"), "(obj (mem key'a' trunc'') trunc'')");
+  EXPECT_EQ(parse("\"abc"), "unterm'abc'");
+  EXPECT_EQ(parse("{\"ab"), "(obj (mem unterm'ab') trunc'')");
+  EXPECT_EQ(parse("tru"), "err'tru'");
+}
+
+// The design, section 6: the events tile the input, in order, with every open closed.
+struct TilingAudit {
+  std::uint32_t at = 0;
+  int depth = 0;
+  bool ok = true;
+  void open(std::uint16_t, std::uint32_t p) {
+    ok = ok && p == at;
+    ++depth;
+  }
+  void close(std::uint32_t p) {
+    ok = ok && p == at && depth > 0;
+    --depth;
+  }
+  void token(std::uint32_t b, std::uint32_t e) {
+    ok = ok && b == at && e >= b;
+    at = e;
+  }
+  void leaf(std::uint16_t, std::uint32_t b, std::uint32_t e) { token(b, e); }
+  void literal(std::uint32_t b, std::uint32_t e) { token(b, e); }
+  void trivia(std::uint32_t b, std::uint32_t e) { token(b, e); }
+};
+
+bool tiles(std::string_view input) {
+  Workspace ws;
+  TilingAudit audit;
+  const Result res = parsetree::parse<json::grammar>(input, ws, audit);
+  // A parse may leave nodes open at the end of input: the tree builder closes them there.
+  return audit.ok && audit.at == input.size() && res.position == input.size();
+}
+
+TEST(Json, EveryInputTiles) {
+  for (const char* input :
+       {"",    "[",   "{",          "{\"",  "{\"a\"", "{\"a\":", "[1,",           "]", "}",     ":",          ",", "{]", "[}", "\"\\", "tru",
+        "{{{", "[[[", "{\"a\":1,}", "[1,]", "  \t\n", "1 2 3",   "{\"a\" \"b\"}", "-", "nul l", "[\"a\" : 1]"}) {
+    EXPECT_TRUE(tiles(input)) << input;
+  }
+}
+
+TEST(Json, TheTestDataTiles) {
+  for (const char* name : {"dagda-library_tiny_fanout.json", "miach-sta-paths-i2s.json"}) {
+    std::ifstream file(std::string(PARSETREE_SOURCE_DIR) + "/parsetree/test/data/json/" + name, std::ios::binary);
+    ASSERT_TRUE(file) << name;
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    EXPECT_TRUE(tiles(text)) << name;
+    Workspace ws;
+    Tree tree;
+    parse_tree<json::grammar>(text, ws, tree);
+    std::uint32_t errors = 0;
+    for (std::uint32_t n = 0; n < tree.size(); ++n) {
+      const auto k = static_cast<json::Kind>(tree[n].kind);
+      if (tree[n].kind != root_kind && k >= json::Kind::error) ++errors;
+    }
+    EXPECT_EQ(errors, 0u) << name;
+  }
+}
+
+}  // namespace

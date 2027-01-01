@@ -37,6 +37,7 @@ endif()
 configure_file(parsetree/include/parsetree/version.h.in ${PROJECT_BINARY_DIR}/generated/parsetree/version.h @ONLY)
 
 add_subdirectory(parsetree)
+add_subdirectory(plugins)
 if(PARSETREE_BUILD_TESTING)
   find_package(GTest 1.14 CONFIG REQUIRED)
   add_subdirectory(parsetree/test)
