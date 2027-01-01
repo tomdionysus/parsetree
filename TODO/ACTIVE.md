@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 36.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 37.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -14,47 +14,20 @@ check share the "ahead" analysis in `grammar.h` detail (`after_skip`, `step`,
 `flow`, `first_events`): a fault stops the build with a note such as
 `writer_cannot_tell_apart(17, 0, 1)` (state, outcome, outcome).
 
-Open, found while measuring: the JSON check takes 100,000 to 250,000 constexpr
-steps (Clang's default limit is about 1,048,576), so a C99-sized grammar would
-fail. Before C99, make `first_events` cheaper (compute once per state).
-
 Nobody waits on this session. The maintainer has yet to read the design (step 1
 goes on meanwhile) and will set the speed target once JSON is measured.
 
-Next, in order: (3) fold the settled semantics, decision 36 and the ahead
-analysis into the design, sections 3, 7 and 8;
-(4) the other compile-time checks
+Next, in order: (3) the other compile-time checks
 (reachability, progress, balance, handles, kinds) and compile-fail tests;
-(5) JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers
+(4) the reversibility check made cheaper (each state's first events once,
+not once per pair of outcomes), before C99, not the step limit raised (decision
+37); (5) JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers
 and strings, measurement on the cluster, and the speed target with the
 maintainer (decision 14).
 
-Semantics settled while writing (to go into the design, section 3 and 4, when the
-engine passes):
+The engine's settled semantics and decision 36 are in the design, sections 3, 6
+and 7. Still here, as JSON detail:
 
-- The engine runs on the machine value: one routine per state, a template on the
-  state's index reading constant tables; a trampoline loop over a table of them;
-  the index one past the last state means stop.
-- Outcome numbering: key sets in the order written, then the kind's fixed
-  outcomes (match: no_match, end; until: end; span: matched, no_match, end;
-  take: done, end).
-- `end`: `until` and `take` consume to the end of input and that is their token;
-  `match` and `span` consume nothing. `end` means the cursor is at the end of
-  input: a match walk that runs out of input partway through a key, with no key
-  passed, is `no_match` ("tru" at the end; changed while writing the check:
-  under the old rule `tru` at the end and `tru]` reached one tree by two outcomes).
-- The boundary applies only to a key whose last byte is in the boundary set, so
-  `{` followed by a letter still matches.
-- `until` consumes its content and the terminator; the content is the token (a
-  leaf if the transition says so); the terminator is a literal (see the event
-  order below). At one position the terminator written first wins. The escape byte
-  makes the next byte ordinary.
-- A skip rule runs before the state and its trivia stays consumed on `no_match`.
-- Events come in source order, nesting kept: a token with no `leaf` action is a
-  literal, and it and an until's terminator are emitted after the opens and
-  leaves and before the first close. `open` is at the token's start; `close` at
-  the cursor after the state. `ret` with an
-  empty return stack stops.
 - Reversibility: decision 36. The JSON plugin's recovery kinds: `error` (a leaf
   of a bad value or key, or an interior node for a member whose key is not a
   string), `junk` (between elements, or after the value), `missing` (an empty
@@ -64,18 +37,6 @@ engine passes):
   the end). A match that runs out of input partway through a key is a
   `no_match`: JSON sends it to the number and junk states, so `tru` is an error
   leaf.
-
-Next, in order:
-
-1. The engine: state kinds `match` (static ternary search tree), `until`, `span`,
-   `take`; moves `go`, `call`, `ret`, `stop`; tree actions; skip rules; the
-   `end` and `no_match` outcomes. Tests from the design for each.
-2. The JSON plugin (RFC 8259), expected trees, the tiling audit sink.
-3. The writer and round trip over every JSON file in the test data; settle the
-   reversibility rule (design, section 15).
-4. The compile-time checks and their compile-fail tests.
-5. JSONTestSuite, fetched to `build/fetched/`; measure on the cluster; set the
-   speed target with the maintainer (decision 14).
 
 Done and recorded in `COMPLETED.md`: the scaffold, the test data (22 files), the
 public repository, the history rewrite (decisions 30, 34), the codecov-action bump
@@ -200,6 +161,14 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     writer needs to choose from the tree alone, it is checkable at compile time,
     and checking JSON against it found four real ambiguities (below). LL(k) was
     not taken: it makes the writer search, and the check harder.
+
+37. The compile-time checks stay within the compilers' default constant
+    evaluation limits; a check that grows past them is made cheaper, and no
+    plugin or consumer is asked for `-fconstexpr-steps` or the like. Why: every
+    consumer of a plugin would have to pass the flag, and a build that fails in
+    someone else's project is the worst place to learn it. Taken by the session,
+    not the maintainer: open to reversal. The JSON check measures 100,000 to
+    250,000 steps of Clang's default 1,048,576.
 
 The header block, on every source file:
 
