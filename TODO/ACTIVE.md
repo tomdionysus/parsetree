@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 42.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 43.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -265,6 +265,14 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     it is shown that it cannot get there, and each result is reported as
     measured, the bad ones included. The maintainer's choice, over half of
     simdjson or setting it after the writer is fixed.
+
+43. No optimisation may break the purpose of parsetree, a generic parser. Every
+    speed-up is a general mechanism that any plugin gets from its configuration
+    alone: a state kind, a table, a layout chosen at compile time. No fast path
+    for JSON or any other plugin in the engine or the writer, no special case
+    keyed on a grammar's contents, no hand-written scanner supplied by a plugin.
+    If a gap to a language-specific parser is the cost of being generic, it is
+    reported as that. The maintainer's ruling.
 
 The header block, on every source file:
 
