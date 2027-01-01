@@ -1,0 +1,24 @@
+# parsetree: the record
+
+Newest first.
+
+## 2027-01-01
+
+- Step 0, the scaffold, committed on `develop`, not pushed. MIT `LICENSE`,
+  `.clang-format`, `.gitignore`, `README.md`, `CONTRIBUTING.md`, the CMake build
+  (an INTERFACE target `parsetree::parsetree`, install and export, a generated
+  `parsetree/version.h`), `parsetree_tests`, `test/package/`, `tools/ci.sh` and the
+  hosted CI set adapted from Dannan's (no tsan step: the library has no threads).
+  The 2024 stub `src/parsetree.cpp` removed.
+  Gates, on the laptop (AppleClang 17, GoogleTest 1.18, warnings as errors):
+  `./build/parsetree_tests` 7 of 7 (IocCheck 4, Layout 1, Version 2);
+  `tools/ci.sh check` passes (header block on 4 files, 3 formatted);
+  `tools/ci.sh package` passes (the consumer builds against the installed 0.1.0).
+  The IoC and layout tests were each seen to fail on a planted violation (a header
+  calling `getenv`, a `.cpp` in the library), then the plants removed.
+  Not run: `tools/ci.sh release`, `clang`, `asan`, `coverage`, and the hosted CI.
+- The design written, as proposed and not yet read by the maintainer:
+  `TODO/2027-01-01-design.md`.
+- The plan written, with the maintainer's decisions (21 by the end of the day): `TODO/ACTIVE.md`.
+- Test data found by a search of the maintainer's own projects and listed in the
+  plan under "Test data". Nothing copied.

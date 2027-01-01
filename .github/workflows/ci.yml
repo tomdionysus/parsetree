@@ -1,0 +1,95 @@
+#
+# Parsetree - Structured Text to Trees and Back
+#
+# Copyright (C) 2027 Tom Cully <mail@tomcully.com>
+# Licensed under the MIT License - see LICENSE
+#
+# tools/ci.sh's steps on Debian 13: the header and format check; release builds
+# and the installed package's consumer on x86-64 and on arm64; clang; ASan and
+# UBSan on both; coverage to Codecov.
+name: CI
+
+# develop and main only, and no pull requests. The notes and the top-level
+# Markdown build nothing.
+on:
+  push:
+    branches: [develop, main]
+    paths-ignore: ["TODO/**", "*.md"]
+
+# A newer push to the same ref replaces the run in progress, except on develop:
+# a run there is the gate and finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+
+# Nothing by default; each job names the least it needs.
+permissions: {}
+
+jobs:
+  linux:
+    permissions:
+      contents: read
+    name: ${{ matrix.step }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { step: check, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: release, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: release, arch: arm64, runner: ubuntu-24.04-arm }
+          - { step: clang, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: asan, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: asan, arch: arm64, runner: ubuntu-24.04-arm }
+          - { step: package, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: package, arch: arm64, runner: ubuntu-24.04-arm }
+    container:
+      image: debian:trixie
+      # LeakSanitizer needs ptrace to stop the process's threads.
+      options: --cap-add SYS_PTRACE --security-opt seccomp=unconfined
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ clang clang-format cmake ninja-build git ca-certificates libgtest-dev libgmock-dev
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: ${{ matrix.step }}
+        run: tools/ci.sh ${{ matrix.step }}
+
+  coverage:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build git ca-certificates libgtest-dev libgmock-dev lcov \
+            curl gnupg  # Codecov's uploader verifies its own signature
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build and test
+        run: tools/ci.sh coverage
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: build-ci/coverage.info
+          disable_search: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

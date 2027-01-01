@@ -1,0 +1,5 @@
+/build/
+/build-*/
+CLAUDE.local.md
+.DS_Store
+/.cache/
