@@ -97,7 +97,15 @@ arm, each Value also holding C99's 37 keywords as one key set:
   operations limit per evaluation, and a limit on the iterations of one loop).
 
 **In progress (decision 46): split `grammar<>()` into separate constant
-evaluations.** The approach, not yet begun in code:
+evaluations.** Step 1 is done (`detail::Compiled` in `grammar.h`). The largest
+evaluation is now the build: 174,522 steps at 1 proxy copy, 349,044 at 2 and
+701,904 at 4, about 8,000 a state, so it would reach Clang's limit at about 125
+states. Copying the machine out costs nothing measurable. Step 2 comes next:
+build each state in an evaluation of its own. The slices of each state's
+tables start at offsets fixed by prefix sums of the per-state counts
+(`outcomes_of`, the actions, `chars_of`, `trie_of`, the keys, `patterns_of`),
+so a piece can hold only its own slices and the join can copy them in linear
+time. Read `add_state` and `build_trie` first. The approach:
 1. The build (`add_state` for each state, into `Machine` `m`), the flow, and
    each check (`check_kinds`, `check_reached`, `check_progress`,
    `check_balance`, `check_reversible`) each become a `static constexpr`

@@ -1354,6 +1354,30 @@ constexpr void check_kinds(const M& m) {
   }
 }
 
+// Decision 46: the build, the flow and each check are static members, each its own constant evaluation,
+// so that a compiler's limit on one evaluation applies to each part and not to their sum.
+template <class Kind, class... States>
+struct Compiled {
+  static constexpr std::size_t kind_count = KindNames<Kind>::names.size();
+  using M = Machine<sizeof...(States), (outcomes_of<States>() + ...), (RuleTraits<RuleOf<States>>::actions + ... + 0), (chars_of<States>() + ... + 0),
+                    (trie_of<States>() + ... + 0), (RuleTraits<RuleOf<States>>::keys + ... + 0), (patterns_of<States>() + ... + 0)>;
+
+  static constexpr M build() {
+    M m{};
+    Cursor at{};
+    std::uint32_t index = 0;
+    ((add_state<States, States...>(m, at, index), ++index), ...);
+    return m;
+  }
+  static constexpr M machine = build();
+  static constexpr Flow<M> flowed = flow(machine);
+  static constexpr bool kinds = (check_kinds<kind_count>(machine), true);
+  static constexpr bool reached = (check_reached(flowed), true);
+  static constexpr bool progress = (check_progress(machine, flowed), true);
+  static constexpr bool balance = (check_balance(machine, flowed), true);
+  static constexpr bool reversible = (check_reversible(machine, flowed), true);
+};
+
 }  // namespace detail
 
 // The machine of a grammar. Kind is the plugin's node-kind enumeration; the first state is the entry.
@@ -1364,20 +1388,9 @@ consteval auto grammar() {
   static_assert(requires { KindNames<Kind>::names.size(); }, "a grammar's kinds have a name table: specialise parsetree::KindNames");
   constexpr std::size_t kind_count = KindNames<Kind>::names.size();
   static_assert(kind_count > 0 && kind_count < 0xFFFFu, "a name table holds 1 to 0xFFFE kinds");
-  using M = Machine<sizeof...(States), (detail::outcomes_of<States>() + ...), (detail::RuleTraits<detail::RuleOf<States>>::actions + ... + 0),
-                    (detail::chars_of<States>() + ... + 0), (detail::trie_of<States>() + ... + 0), (detail::RuleTraits<detail::RuleOf<States>>::keys + ... + 0),
-                    (detail::patterns_of<States>() + ... + 0)>;
-  M m{};
-  detail::Cursor at{};
-  std::uint32_t index = 0;
-  ((detail::add_state<States, States...>(m, at, index), ++index), ...);
-  detail::check_kinds<kind_count>(m);
-  const detail::Flow<M> f = detail::flow(m);
-  detail::check_reached(f);
-  detail::check_progress(m, f);
-  detail::check_balance(m, f);
-  detail::check_reversible(m, f);
-  return m;
+  using C = detail::Compiled<Kind, States...>;
+  static_assert(C::kinds && C::reached && C::progress && C::balance && C::reversible);
+  return C::machine;
 }
 
 }  // namespace parsetree
