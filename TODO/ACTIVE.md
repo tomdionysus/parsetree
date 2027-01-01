@@ -26,7 +26,8 @@ value, from `error`). Round trips hold over the edge inputs and both JSON data
 files; a hand-built tree writes its literals from the grammar; a tree the
 grammar cannot yield is refused. Gate: `./build/parsetree_tests` 43 of 43,
 warnings as errors, AppleClang 17; `tools/ci.sh check` and `package` clean.
-GCC 14 is left to CI this time (corvus-saturn was full).
+CI on 05a19ad failed under GCC 14 (an enumerator `end` shadowing
+`parsetree::end`); a18cd5b renames it `finished`: CI green, nine jobs.
 
 Next, in order: (3) the reversibility check of decision 36 at compile time,
 and a writer test with an edited leaf once the tree has edits; (4) the other compile-time checks

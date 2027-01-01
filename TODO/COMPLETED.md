@@ -41,3 +41,12 @@ Newest first.
 - The plan written, with the maintainer's decisions (21 by the end of the day): `TODO/ACTIVE.md`.
 - Test data found by a search of the maintainer's own projects and listed in the
   plan under "Test data". Nothing copied.
+- Step 1, first parts (the plan's "Resume here" keeps the detail):
+  - 0a759d2 the engine, the tree and the grammar builder, building under GCC 14:
+    `./build/parsetree_tests` 28 of 28; CI green, nine jobs.
+  - fe1e2b2 the JSON plugin, and the plugin and consumer headers: 41 of 41;
+    `tools/ci.sh check` and `package` clean; CI green, nine jobs.
+  - 05a19ad and a18cd5b the writer (decision 36) and JSON made reversible:
+    43 of 43, round trips over the edge inputs and both JSON data files;
+    `tools/ci.sh check` and `package` clean; CI green on a18cd5b, nine jobs
+    (05a19ad failed under GCC 14 on a shadowing enumerator, fixed in a18cd5b).
