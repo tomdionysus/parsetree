@@ -74,6 +74,14 @@ next gains are smaller. Known weakness: the cache is on the stack at about
 320 bytes a state (7 KB for JSON); a grammar of C99's size wants it in the
 workspace instead.
 
+In progress (the maintainer's request): two guides under `docs/` (design section
+13 plans it): `docs/writing-a-plugin.md` (states, kinds, outcomes, actions,
+moves, skip, patterns, the checks and their messages, testing a plugin) and
+`docs/parsing-in-your-own-code.md` (a grammar in the program's own code,
+parse_tree, parse into a sink of one's own, Limits and Workspace, the tree's
+reading API, write). Each example is to be compiled by a test, so the guides
+cannot drift. Say plainly that the tree cannot be edited yet. README links them.
+
 Next, in order:
 1. The other plugins (decision 44): C99, JavaScript, YAML. Speed work waits.
 2. Later, towards decision 42: the writer on the cluster, five runs a side; its
