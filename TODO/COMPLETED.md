@@ -79,3 +79,7 @@ Newest first.
     the suite requires, and each that completes round trips. 54 of 54; the
     configure rejects each of 8 faults; `check` (27 files) and `package` clean;
     JSON builds at 294,912 constant-evaluation steps.
+  - `parsetree-bench` (02d43c5): `bench/measure.h` with a fake-clock test,
+    `bench/main.cpp` as the root, built by the CI test steps. 58 of 58;
+    `check` (30 files) and `package` clean; CI green. Laptop, JSON test data:
+    parse 213 MB/s, tree 183 MB/s, write 16 MB/s.
