@@ -39,14 +39,19 @@ is the composition root. `tools/ci.sh` builds it in the test steps. On the
 laptop, JSON test data (4.8 MB): parse 213 MB/s, tree 183 MB/s, write 16 MB/s.
 The writer is the slow stage.
 
+Measured on corvus-jupiter (Cortex-A76, g++ 14.2, Release, portable code, one
+core at nice 19 beside other jobs, best of 20 rounds, three runs within 1%):
+parse 102 MB/s, tree 99 MB/s, write 8.3 MB/s over the JSON test data. The
+deeper, denser file (3.3 MB, 458k nodes) parses at 90 MB/s; the 1.5 MB one at
+143. The speed target (decision 14) waits on the maintainer, who has these.
+
 Next, in order:
-1. A background `claim-board wait`
-   for one core is in the queue (every machine was full, neptune down). When it
-   is granted: rsync the tree to `build/` there, build Release at nice 19, run
-   `parsetree-bench` over `parsetree/test/data/json/*.json`, release. Report
-   the numbers to the maintainer for the speed target (decision 14).
-2. Then the writer's speed (16 MB/s against 180 for the tree) and the measured
-   choices of design section 10 (dispatch, trie layout, scanning).
+1. The writer's speed (8 MB/s against 99 for the tree). It runs a search per
+   outcome per state and zeroes a `Seen` of one `Ahead` per state for each.
+   A compile-time table of (state, next event) to outcome, with the search
+   kept only where the return stack decides, would remove that.
+2. The measured choices of design section 10 (dispatch, trie layout,
+   scanning), which is where the parse's speed comes from.
 3. Before C99, measure the checks on a grammar of C99's size (decision 37).
    `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 

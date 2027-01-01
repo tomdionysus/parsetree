@@ -83,3 +83,6 @@ Newest first.
     `bench/main.cpp` as the root, built by the CI test steps. 58 of 58;
     `check` (30 files) and `package` clean; CI green. Laptop, JSON test data:
     parse 213 MB/s, tree 183 MB/s, write 16 MB/s.
+  - The first cluster measurement, corvus-jupiter (Cortex-A76, g++ 14.2, one
+    core, nice 19): JSON test data 4.8 MB, parse 102 MB/s, tree 99 MB/s,
+    write 8.3 MB/s, every file round trips.
