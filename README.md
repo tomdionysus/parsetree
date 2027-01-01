@@ -1,0 +1,56 @@
+# Parsetree
+
+Structured text to trees and back.
+
+Parsetree is a header-only C++20 library: a fast, single-pass parser for structured
+text and data. The engine knows no language. A plugin, which is a compiled
+configuration and no code, describes one: a machine of named states, each of which
+matches from a ternary search tree, copies until a terminator, matches a pattern or
+copies for a length, and then moves to another named state. The states yield nodes
+into a tree that keeps every byte of the source, can be edited, and can be written
+back out.
+
+## Status
+
+Early. The repository holds the build, the tests' frame and the design; nothing
+parses yet. The first release is to carry the engine, the tree, the writer and seven
+plugins: JSON, INI, CSV, bencode, C99, JavaScript (ECMAScript 2022) and YAML 1.2.
+
+The design is [TODO/2027-01-01-design.md](TODO/2027-01-01-design.md), and the plan
+is [TODO/ACTIVE.md](TODO/ACTIVE.md).
+
+## Build and test
+
+The library is its headers and needs nothing built. The tests need CMake 3.24, a
+C++20 compiler and GoogleTest 1.14.
+
+```sh
+cmake -S . -B build -DPARSETREE_BUILD_TESTING=ON -DPARSETREE_WARNINGS_AS_ERRORS=ON
+cmake --build build
+./build/parsetree_tests
+```
+
+`tools/ci.sh <step>` runs one step of the hosted CI: `check`, `release`, `clang`,
+`asan`, `package` or `coverage`.
+
+## Use
+
+```cmake
+find_package(parsetree 0.1 CONFIG REQUIRED)
+target_link_libraries(app PRIVATE parsetree::parsetree)
+```
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `parsetree/include/parsetree/` | The library's headers |
+| `parsetree/test/` | The tests: one binary, `parsetree_tests` |
+| `test/package/` | A consumer of the installed package |
+| `cmake/` | The package configuration |
+| `tools/` | `ci.sh` |
+| `TODO/` | The design, the plan and the record |
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

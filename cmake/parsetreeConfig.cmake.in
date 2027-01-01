@@ -1,0 +1,11 @@
+#
+# Parsetree - Structured Text to Trees and Back
+#
+# Copyright (C) 2027 Tom Cully <mail@tomcully.com>
+# Licensed under the MIT License - see LICENSE
+#
+
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/parsetreeTargets.cmake")
+check_required_components(parsetree)
