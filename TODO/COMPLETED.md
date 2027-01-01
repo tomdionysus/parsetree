@@ -111,3 +111,12 @@ Newest first.
 - Gates: 62/62 tests; `tools/ci.sh check` 32 files with the header block, 31
   formatted; `tools/ci.sh package` passes.
 
+
+## Decision 46, step 1: the compile-time work in separate evaluations
+
+`detail::Compiled<Kind, States...>` holds the build, the flow and each check as
+static members, each its own constant evaluation; `grammar<>()` asserts the
+checks and returns the machine. On the `build/check_cost` proxy, the largest
+evaluation (the build) takes 174,522 Clang steps at 1 copy, 349,044 at 2 and
+701,904 at 4, where the single evaluation took 358,581, 728,607 and 1,541,137.
+Gates: 62/62 tests; the compile-time checks reject each of 8 faults.
