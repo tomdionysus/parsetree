@@ -2,12 +2,11 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 25.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 32.
 
 Step 0, the scaffold, is done and committed on `develop` (not pushed): 7 tests
-pass, `tools/ci.sh check` and `tools/ci.sh package` pass on the laptop. The other
-CI steps (release, clang, asan, coverage) have not been run anywhere: they need
-Debian's tools, and the hosted CI runs only after a push. See `COMPLETED.md`.
+pass, `tools/ci.sh check` and `tools/ci.sh package` pass on the laptop, and every
+step passes in the hosted CI. See `COMPLETED.md`.
 
 The test data is copied and committed (decision 22): 22 files under
 `parsetree/test/data/`, 20 from the maintainer's projects and two public INI
@@ -25,9 +24,14 @@ header credits "the original RadioBerry Pi 5 driver", public domain); no file
 holds a host, a private address or a home path; the addresses in the athenasip
 OpenAPI file are documentation ranges.
 
-The maintainer has asked for a push to GitHub once this is committed.
+Pushed, on the maintainer's order: the repository is public on GitHub as
+`parsetree` under the maintainer's account, `develop` its only branch, at the
+test data commit. The first hosted CI run, started by that push, passed in all
+nine jobs (see `COMPLETED.md`). The history was then rewritten and pushed again,
+on the maintainer's order, to take one project's files out of every commit.
 
-**Next:** step 1 waits on the maintainer having read the design and saying go.
+**Next:** step 1 waits on the maintainer having read the design and saying go
+(asked again after the push; the answer was to wait).
 
 ## What it is
 
@@ -122,6 +126,9 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     texts (PHP License 3.01, Apache-2.0), at pinned tags, as the only real INI
     data of any size. The 44 MB miach reports stay out (decision 27 stands).
 
+32. The GitHub repository is public from the start. (The maintainer, asked
+    whether to create it private or public.)
+
 The header block, on every source file:
 
 ```
@@ -136,7 +143,6 @@ The header block, on every source file:
 ## Waits on the maintainer
 
 1. **Read the design**, `TODO/2027-01-01-design.md`.
-2. **The truncated note.** One answer's note arrived as "Are you" and no more.
 
 ## Ordered work
 

@@ -4,6 +4,14 @@ Newest first.
 
 ## 2027-01-01
 
+- History rewritten and pushed again, on the maintainer's order: three files of
+  one project taken out of every commit, with every mention of it. The commits
+  have new numbers; the record below uses them.
+- Pushed to GitHub on the maintainer's order: a public repository, `develop` at
+  the test data commit d60839f. The first hosted CI run passed in all nine jobs:
+  check (x86-64); release, asan and package on x86-64 and on arm64; clang
+  (x86-64); coverage. That is the first run anywhere of the release, clang, asan
+  and coverage steps.
 - Test data copied into `parsetree/test/data/` and committed: 20 files from the
   maintainer's projects, each compared equal to its source, and two public INI
   files at pinned tags with their licence texts; a README with origin and licence
