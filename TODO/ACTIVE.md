@@ -45,16 +45,19 @@ parse 102 MB/s, tree 99 MB/s, write 8.3 MB/s over the JSON test data. The
 deeper, denser file (3.3 MB, 458k nodes) parses at 90 MB/s; the 1.5 MB one at
 143. The target is to be set beside RapidJSON and simdjson (decision 41).
 
-In progress: the reference measurement. Fetched into `build/fetched` (scratch,
-not in `tools/ci.sh fetch`, never linked): simdjson v5.6.1 (commit 2572d541,
-Apache-2.0 or MIT, the single header) and RapidJSON at 297637bc (MIT, headers).
-`build/reference_bench.cpp` (scratch) times RapidJSON's SAX reader, its DOM
-parse and its writer, and simdjson's DOM parse, best of 20 rounds, on the same
-files. Every cluster core was taken at 18:20Z; when one is free, claim it,
-copy the tree and `build/fetched` there, build it with
-`g++ -O3 -std=c++20 -Ibuild/fetched/rapidjson/include -Ibuild/fetched/simdjson/singleheader`
-plus `simdjson.cpp` at nice 19, run it beside `parsetree-bench`, release, and
-put the two tables to the maintainer with a proposed target.
+Beside the references, same data, best of 20 rounds, MB/s (parse / tree /
+write against RapidJSON SAX / DOM / writer; simdjson DOM as the ceiling):
+- laptop (i9-8950HK, Apple clang 17, -O3): parsetree 254 / 230 / 18.5;
+  RapidJSON 346 / 262 / 307; simdjson 980.
+- corvus-jupiter (Cortex-A76, g++ 14.2, -O3, nice 19): parsetree 103 / 100 / 9;
+  RapidJSON 187-218 / 161 / 195; simdjson 391.
+The references are scratch in `build/fetched` (simdjson v5.6.1 at 2572d541,
+RapidJSON at 297637bc), timed by `build/reference_bench.cpp`. Not the same
+work: RapidJSON's DOM converts numbers and unescapes strings but drops layout;
+parsetree's tree keeps every byte. Its writer prints minified JSON, ours the
+exact source. The laptop's `build/` has no build type (unoptimised); Release
+is in `build/rel`. The earlier laptop figures (213 / 183 / 16) were from it.
+The target waits on the maintainer, who has these tables.
 
 Next, in order:
 1. The writer's speed (8 MB/s against 99 for the tree). It runs a search per
