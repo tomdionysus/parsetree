@@ -57,7 +57,12 @@ work: RapidJSON's DOM converts numbers and unescapes strings but drops layout;
 parsetree's tree keeps every byte. Its writer prints minified JSON, ours the
 exact source. The laptop's `build/` has no build type (unoptimised); Release
 is in `build/rel`. The earlier laptop figures (213 / 183 / 16) were from it.
-The target is to match RapidJSON (decision 42).
+The target is to match RapidJSON (decision 42). Known weaknesses of these
+figures: RapidJSON's writer prints minified JSON, fewer bytes than ours, while
+both rates count input bytes, so the writer row flatters it; jupiter is one
+shared core and RapidJSON's SAX moved 187 to 218 across two runs, so its
+ratios are good to about 15%; the two harnesses differ and that is unmeasured.
+A claim against the target needs at least five runs a side and the spread.
 
 Next, in order:
 1. The writer's speed (8 MB/s against 99 for the tree). It runs a search per
@@ -254,10 +259,12 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
 
 42. The speed target (decision 14): parse, tree and writer each at least as fast
     as RapidJSON's reader, document and writer, on the laptop and on
-    corvus-jupiter, with portable code first. Why: measured at 73 / 88 / 6% of it
-    on the laptop and about 50 / 62 / 5% on jupiter, and the planned work (the
-    writer's table, the section 10 choices) should reach it. The maintainer's
-    choice, over half of simdjson or setting it after the writer is fixed.
+    corvus-jupiter, with portable code first. Measured at 73 / 88 / 6% of it on
+    the laptop and about 50 / 62 / 5% on jupiter. Whether it can be reached is
+    not known. The work goes on until it wins, until returns diminish, or until
+    it is shown that it cannot get there, and each result is reported as
+    measured, the bad ones included. The maintainer's choice, over half of
+    simdjson or setting it after the writer is fixed.
 
 The header block, on every source file:
 
