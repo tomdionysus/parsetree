@@ -50,3 +50,8 @@ Newest first.
     43 of 43, round trips over the edge inputs and both JSON data files;
     `tools/ci.sh check` and `package` clean; CI green on a18cd5b, nine jobs
     (05a19ad failed under GCC 14 on a shadowing enumerator, fixed in a18cd5b).
+  - b863552 the compile-time reversibility check, the writer weighing only the
+    outcomes the parse could have taken, and a match cut off partway through a
+    key made `no_match`; the check found JSON `MemberEnd` and the engine test
+    grammar irreversible, both fixed: 44 of 44; `tools/ci.sh check` and
+    `package` clean; CI green, nine jobs.

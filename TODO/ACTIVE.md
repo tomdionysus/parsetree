@@ -7,48 +7,19 @@
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
 
-Committed and pushed: under `parsetree/include/parsetree/`, `core.h`, `limits.h`,
-`tree.h` (the `TreeBuilder` sink has no stack: an open node's length field holds
-its last child), `grammar.h` (the plugin spelling; `grammar<Kind, States...>()`
-builds flat constexpr tables; totality, duplicate keys and unlisted states are
-compile errors), `engine.h` (`parse<G>(input, workspace, sink)`), `plugin.h`
-(the dev header), `parsetree.h` (the consumer header, with `parse_tree<G>`); the
-JSON plugin `plugins/include/parsetree/plugins/json.h` in the INTERFACE target
-`parsetree_plugins` (installed and exported); tests `engine_test.cpp`,
-`tree_test.cpp`, `json_test.cpp` (expected trees, the error kinds, a tiling
-audit sink over edge inputs and the two JSON data files, which parse with no
-error node). Also committed: `writer.h` (`write<G>(tree, workspace, out)`, decision 36,
-included by `parsetree.h`), and JSON made LL(1) for it: a member whose key is
-not a string is an interior `error` node, and three kinds keep apart trees that
-were alike: `missing_colon` (from `missing`), `unclosed` (a container cut off by
-the end, from `truncated`) and `junk` (bytes between elements or after the
-value, from `error`). Round trips hold over the edge inputs and both JSON data
-files; a hand-built tree writes its literals from the grammar; a tree the
-grammar cannot yield is refused. Gate: `./build/parsetree_tests` 43 of 43,
-warnings as errors, AppleClang 17; `tools/ci.sh check` and `package` clean.
-CI on 05a19ad failed under GCC 14 (an enumerator `end` shadowing
-`parsetree::end`); a18cd5b renames it `finished`: CI green, nine jobs.
+Committed and pushed (detail and gates in `TODO/COMPLETED.md`): the engine,
+tree, grammar builder, plugin and consumer headers, the JSON plugin, the writer,
+and the compile-time reversibility check (b863552, CI green). The writer and the
+check share the "ahead" analysis in `grammar.h` detail (`after_skip`, `step`,
+`flow`, `first_events`): a fault stops the build with a note such as
+`writer_cannot_tell_apart(17, 0, 1)` (state, outcome, outcome).
 
-Also committed after de98436: the reversibility check (decision 36) in
-`grammar.h`, run by `grammar()`, and the writer on the same rules.
-- The "ahead" analysis: what may follow the cursor, a set of next bytes or the
-  end (`after_skip`, `step`, `flow`, following the engine's routines). The check
-  takes each reachable state; the outcomes possible there must begin with tree
-  events no two share (`first_events`, which searches as the writer does), and
-  consumed text must be in a leaf or be one fixed key. A fault stops the build
-  with a note such as `writer_cannot_tell_apart(17, 0, 1)` (state, outcome,
-  outcome). The writer keeps the same ahead state and weighs only possible
-  outcomes.
-- The engine: a match walk that runs out of input partway through a key is now
-  `no_match`; `end` means the cursor is at the end of input. Why: under the old
-  rule `tru` at the end and `tru]` took different outcomes to one tree.
-- Faults the check found, fixed: JSON `MemberEnd` (`no_match` and `end` alike)
-  is now a take of nothing; the engine test grammar `kinds` gained the kinds
-  `len`, `missing` and `cut` (`#x` and `x` gave one tree, and a count was in no
-  leaf).
-- Gate: 44 of 44. Cost: the JSON check takes 100,000 to 250,000 constexpr steps
-  (Clang's default limit is about 1,048,576), so a C99-sized grammar would fail.
-  To do before C99: make `first_events` cheaper (compute per state once).
+Open, found while measuring: the JSON check takes 100,000 to 250,000 constexpr
+steps (Clang's default limit is about 1,048,576), so a C99-sized grammar would
+fail. Before C99, make `first_events` cheaper (compute once per state).
+
+Nobody waits on this session. The maintainer has yet to read the design (step 1
+goes on meanwhile) and will set the speed target once JSON is measured.
 
 Next, in order: (3) fold the settled semantics, decision 36 and the ahead
 analysis into the design, sections 3, 7 and 8;
@@ -70,8 +41,8 @@ engine passes):
 - `end`: `until` and `take` consume to the end of input and that is their token;
   `match` and `span` consume nothing. `end` means the cursor is at the end of
   input: a match walk that runs out of input partway through a key, with no key
-  passed, is `no_match` ("tru" at the end; changed while writing the check, see
-  "In progress").
+  passed, is `no_match` ("tru" at the end; changed while writing the check:
+  under the old rule `tru` at the end and `tru]` reached one tree by two outcomes).
 - The boundary applies only to a key whose last byte is in the boundary set, so
   `{` followed by a letter still matches.
 - `until` consumes its content and the terminator; the content is the token (a
