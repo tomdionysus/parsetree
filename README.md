@@ -1,5 +1,11 @@
 # Parsetree
 
+[![Release](https://img.shields.io/github/v/tag/tomdionysus/parsetree?sort=semver&label=release)](https://github.com/tomdionysus/parsetree/tags)
+[![CI](https://github.com/tomdionysus/parsetree/actions/workflows/ci.yml/badge.svg)](https://github.com/tomdionysus/parsetree/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/tomdionysus/parsetree/graph/badge.svg)](https://codecov.io/gh/tomdionysus/parsetree)
+[![CodeQL](https://github.com/tomdionysus/parsetree/actions/workflows/codeql.yml/badge.svg)](https://github.com/tomdionysus/parsetree/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Structured text to trees and back.
 
 Parsetree is a header-only C++20 library: a fast, single-pass parser for structured
@@ -46,6 +52,7 @@ target_link_libraries(app PRIVATE parsetree::parsetree)
 | --- | --- |
 | `parsetree/include/parsetree/` | The library's headers |
 | `parsetree/test/` | The tests: one binary, `parsetree_tests` |
+| `parsetree/test/data/` | Real files to parse, each under its own licence |
 | `test/package/` | A consumer of the installed package |
 | `cmake/` | The package configuration |
 | `tools/` | `ci.sh` |

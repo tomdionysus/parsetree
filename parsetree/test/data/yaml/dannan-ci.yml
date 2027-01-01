@@ -1,0 +1,199 @@
+#
+# Dannan - The Distributed Substrate
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+# tools/ci.sh's steps on Debian 13, as the nodes have it: the header and format
+# check; release builds and the installed package's consumer on x86-64 and on
+# arm64, as a Pi builds them; clang with its thread-safety analysis; clang-tidy for
+# a value used after it was moved; ASan and UBSan on both, TSan; coverage to Codecov; the ABI against the minor's last
+# release on both; and the Debian packages on both, linted. The Docker NAT bed
+# (test/compose) and the runs on the nodes stay by hand.
+name: CI
+
+# develop and main only, and no pull requests (Dependabot's run on other branches): a feature
+# branch's gate runs on the build cluster. The notes and the
+# top-level Markdown build nothing; the guides under docs/ are the docs step's, so they run it.
+on:
+  push:
+    branches: [develop, main]
+    paths-ignore: ["TODO/**", "*.md"]
+
+# A newer push to the same ref replaces the run in progress, except on develop (0.16.0): a run
+# there is the gate and finishes, and a later push (a notes commit) queues behind it. GitHub keeps
+# one queued run per group, so of several pushes during a gate run the newest is the one run next.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+
+# Nothing by default; each job names the least it needs.
+permissions: {}
+
+jobs:
+  linux:
+    permissions:
+      contents: read
+    name: ${{ matrix.step }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { step: check, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: release, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: release, arch: arm64, runner: ubuntu-24.04-arm }
+          - { step: clang, arch: x86-64, runner: ubuntu-24.04 }
+          # A value used after it was moved, on every source (2026-12-27).
+          - { step: tidy, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: asan, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: asan, arch: arm64, runner: ubuntu-24.04-arm }
+          - { step: tsan, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: package, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: package, arch: arm64, runner: ubuntu-24.04-arm }
+          # The documentation gate (the maintainer, 2026-11-23): Doxygen, warnings as errors.
+          - { step: docs, arch: x86-64, runner: ubuntu-24.04 }
+    container:
+      image: debian:trixie
+      # LeakSanitizer needs ptrace to stop the process's threads.
+      options: --cap-add SYS_PTRACE --security-opt seccomp=unconfined
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ clang clang-format clang-tidy cmake ninja-build git ca-certificates openssl doxygen \
+            curl dpkg-dev libssl-dev libyaml-cpp-dev zlib1g-dev libgtest-dev libgmock-dev
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The stack's Boost (dannan-boost), which every step but the check builds against.
+      - name: Boost
+        if: matrix.step != 'check'
+        run: tools/ci.sh boost
+
+      - name: ${{ matrix.step }}
+        run: tools/ci.sh ${{ matrix.step }}
+
+  # A patch keeps the ABI (the maintainer, 2026-11-13): the library against its minor's last
+  # release, on both architectures, by abidiff.
+  abi:
+    permissions:
+      contents: read
+    name: abi (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86-64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build git ca-certificates binutils abigail-tools \
+            curl dpkg-dev libssl-dev libyaml-cpp-dev zlib1g-dev
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the release tags
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Boost
+        run: tools/ci.sh boost
+
+      - name: abi
+        run: tools/ci.sh abi
+
+  # The Debian packages, on both architectures (arm64 as a Pi builds them): the
+  # tests run inside the build, and lintian fails them on any error or warning.
+  deb:
+    permissions:
+      contents: read
+    name: deb (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86-64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates curl lintian
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # tags, for the package's version
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # Before build-dep, which needs dannan-boost<major.minor>-dev installed.
+      - name: Boost
+        run: tools/ci.sh boost
+
+      - name: Install build dependencies
+        run: apt-get build-dep -y ./
+
+      - name: Build
+        run: tools/build-deb.sh
+
+      - name: Lint
+        run: lintian --fail-on error,warning build-deb/*.changes
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb-${{ matrix.arch }}
+          path: build-deb/*.deb
+
+  coverage:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build git ca-certificates openssl \
+            curl dpkg-dev libssl-dev libyaml-cpp-dev zlib1g-dev libgtest-dev libgmock-dev lcov \
+            curl gnupg  # Codecov's uploader verifies its own signature
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Boost
+        run: tools/ci.sh boost
+
+      - name: Build and test
+        run: tools/ci.sh coverage
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: build-ci/coverage.info
+          disable_search: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

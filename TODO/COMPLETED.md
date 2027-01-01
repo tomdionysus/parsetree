@@ -4,6 +4,14 @@ Newest first.
 
 ## 2027-01-01
 
+- Test data copied into `parsetree/test/data/` and committed: 23 files from the
+  maintainer's projects, each compared equal to its source, and two public INI
+  files at pinned tags with their licence texts; a README with origin and licence
+  per file; `.gitattributes` for byte-exact storage. Every file was searched for
+  names, addresses, hosts and callsigns first; three were left out on the
+  maintainer's ruling. `README.md` gains its badges.
+  Gates, on the laptop: `./build/parsetree_tests` 7 of 7; `tools/ci.sh check`
+  passes (the data is outside the header and format check by design).
 - Step 0, the scaffold, committed on `develop`, not pushed. MIT `LICENSE`,
   `.clang-format`, `.gitignore`, `README.md`, `CONTRIBUTING.md`, the CMake build
   (an INTERFACE target `parsetree::parsetree`, install and export, a generated

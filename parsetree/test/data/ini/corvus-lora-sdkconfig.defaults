@@ -1,0 +1,51 @@
+# Common defaults for every Corvus LoRa target. Board-specific files
+# (sdkconfig.heltec_v3, sdkconfig.heltec_v4) are layered on top.
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# Baseline is the Heltec V3 (ESP32-S3FN8, 8 MB flash, no PSRAM). The V4
+# overrides flash size and enables PSRAM in sdkconfig.heltec_v4.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+
+# Two OTA slots plus NVS and a storage partition; see partitions.csv
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+
+# OTA rollback: a freshly flashed image boots pending-verify and is reverted on
+# the next reset unless it calls esp_ota_mark_app_valid (main does, after a
+# healthy start-up). Guards against an OTA image that panics on boot.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_FREERTOS_HZ=1000
+
+# Radios stay off until the protocol layer needs them. When BLE is enabled,
+# use NimBLE (CONFIG_BT_NIMBLE_ENABLED=y), not Bluedroid, for the RAM budget.
+CONFIG_BT_ENABLED=n
+
+# Radio: fixed g3 profile, 869.525 MHz / 125 kHz / SF9 (spec Section 7.1).
+# The 10% duty-cycle budget is a protocol constant (CPL_DUTY_CYCLE_*),
+# not a build option.
+
+# The protocol stack runs on the main task, and its call chain is deep: a
+# received frame is decrypted into a 255-octet buffer, dispatched, and can
+# cause a flood that seals another 255-octet frame further down the same
+# stack, with Monocypher's state alongside. The 3584-octet default overflowed
+# the moment a TIME_SYNC arrived and triggered a re-flood, which crash-looped
+# the node every time it was told the time. v5 (0.31.0) verifies the whole
+# identity chain and roots at boot on the same task, and 8192 overflowed
+# there on the first boot.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+
+# The GAP device name is the certificate's name, up to 63 characters (the
+# advertisement carries 26 of it; docs/ble.md).
+CONFIG_BT_NIMBLE_GAP_DEVICE_NAME_MAX_LEN=64
+
+# Bonds kept (NimBLE's default is 3). Past the limit the oldest bond is
+# evicted, and that client, still holding its key, can no longer encrypt and
+# never sees a passkey: pairing then hangs until it forgets the node. The
+# bench Mac and two phones already filled three (2026-09-30).
+CONFIG_BT_NIMBLE_MAX_BONDS=8
