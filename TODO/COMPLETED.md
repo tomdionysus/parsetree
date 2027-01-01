@@ -55,3 +55,10 @@ Newest first.
     key made `no_match`; the check found JSON `MemberEnd` and the engine test
     grammar irreversible, both fixed: 44 of 44; `tools/ci.sh check` and
     `package` clean; CI green, nine jobs.
+  - 71c0a9b the engine's settled semantics and decision 36 folded into the
+    design, sections 3, 6, 7 and 8; decision 37.
+  - 973e142 the reachability, progress, balance and kinds checks, the
+    `KindNames` trait (decision 38), and nine compile-fail sources (eight
+    faults and a control) run at configure, each planted fix seen to fail the
+    configure: 44 of 44; `tools/ci.sh check` (25 files) and `package` clean;
+    CI green, nine jobs.

@@ -9,26 +9,25 @@ maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
 
 Committed and pushed (detail and gates in `TODO/COMPLETED.md`): the engine,
 tree, grammar builder, plugin and consumer headers, the JSON plugin, the writer,
-and the compile-time reversibility check (b863552, CI green). The writer and the
-check share the "ahead" analysis in `grammar.h` detail (`after_skip`, `step`,
-`flow`, `first_events`): a fault stops the build with a note such as
-`writer_cannot_tell_apart(17, 0, 1)` (state, outcome, outcome).
+and the compile-time checks: totality, reachability, progress, balance, kinds
+and reversibility (973e142, CI green). They share the "ahead" analysis in
+`grammar.h` detail (`after_skip`, `step`, `flow`, `first_events`); a fault stops
+the build with a note such as `writer_cannot_tell_apart(17, 0, 1)`. Each fault
+has a source under `parsetree/test/compile_fail/`, run at configure. Handles
+waits for node types. Plugins name their kinds with `KindNames` (decision 38).
+
+Next, in order:
+1. Make the reversibility check cheaper (each state's first events once, not
+   once per pair of outcomes) before C99, rather than raising the step limit
+   (decision 37). JSON's checks take under 250,000 of Clang's 1,048,576 steps.
+2. JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers and
+   strings, measurement on the cluster, and the speed target with the
+   maintainer (decision 14).
 
 Nobody waits on this session. The maintainer has yet to read the design (step 1
-goes on meanwhile) and will set the speed target once JSON is measured.
-
-Also committed: the reachability, progress, balance and kinds
-checks, and a compile-fail source per fault (`parsetree/test/compile_fail/`, run
-at configure; each planted fix was seen to fail the configure). The engine test
-grammar `kinds` gained an `Inner` state and a `stray` kind to pass balance. The
-JSON checks together stay under 250,000 constexpr steps. Handles waits for node
-types.
-
-Next, in order: (4) the reversibility check made cheaper (each state's first events once,
-not once per pair of outcomes), before C99, not the step limit raised (decision
-37); (5) JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers
-and strings, measurement on the cluster, and the speed target with the
-maintainer (decision 14).
+goes on meanwhile) and will set the speed target once JSON is measured. Argus
+0.2.0-rc.1 is connected; two faults were reported to its session (brief's
+"tests: none" for indirect tests, a grep hit with no scope label).
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
 and 7. Still here, as JSON detail:
