@@ -17,9 +17,15 @@ has a source under `parsetree/test/compile_fail/`, run at configure. Handles
 waits for node types. Plugins name their kinds with `KindNames` (decision 38).
 
 Next, in order:
-1. JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers and
-   strings, measurement on the cluster, and the speed target with the
-   maintainer (decision 14).
+1. JSON conformance. JSONTestSuite's `test_parsing` (318 files, at 1ef36fa)
+   is in `build/fetched/JSONTestSuite`; `build/suite_probe.cpp` (scratch) runs
+   it. As fdc45d3 stands: no `y_` file has an error node; 51 `n_` files have
+   none, all numbers and string escapes, which wait on the pattern state; two
+   `n_structure` files (100,000 open arrays, an unclosed array of an object)
+   do not round trip, which is the next thing to look at. Then the pattern
+   state for numbers and strings, a suite test under `parsetree/test/`,
+   measurement on the cluster, and the speed target with the maintainer
+   (decision 14).
 2. Before C99, measure the checks on a grammar of C99's size (decision 37).
    JSON's take about 127,000 of Clang's 1,048,576 steps, down from 225,000:
    flow is a worklist, balance and reversibility work out each transition's
