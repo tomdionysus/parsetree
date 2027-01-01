@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 45.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 46.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -95,6 +95,25 @@ arm, each Value also holding C99's 37 keywords as one key set:
   one grows with the grammar, would keep every consumer within the defaults.
 - GCC is not measured: there is none on the laptop. Its limits differ (an
   operations limit per evaluation, and a limit on the iterations of one loop).
+
+**In progress (decision 46): split `grammar<>()` into separate constant
+evaluations.** The approach, not yet begun in code:
+1. The build (`add_state` for each state, into `Machine` `m`), the flow, and
+   each check (`check_kinds`, `check_reached`, `check_progress`,
+   `check_balance`, `check_reversible`) each become a `static constexpr`
+   member of a class template on `<Kind, States...>`. Each member is then an
+   evaluation of its own, and `grammar<>()` returns the built machine once the
+   members exist. Measure whether copying the machine out costs many steps.
+2. Where a part grows with the grammar (the build, about 8,300 steps a state;
+   check_reversible, about 4,500; flow, about 2,400), split it further, per
+   state: for example a check instantiated per state index, or per-state trie
+   and DFA pieces built alone and then joined.
+3. The gate: the proxy in `build/check_cost` (`gen.py n json.h`, then
+   `bisect.sh g<n>.cpp`; `bisect2.sh inc g<n>.cpp` runs against a scratch
+   header copy) compiles at Clang's default with margin at 300 or more states.
+   Then measure GCC on the cluster. The compile-fail tests must still name each
+   reason, and the output of the check must not change.
+4. Then C99.
 
 Next, in order:
 0. After the plugins (decision 45): design tree editing.
@@ -315,6 +334,14 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     writer writes, trivia included, for a changed tree. Today it is defined only
     for an unchanged tree. (The maintainer, 2027-01-01, on the gap between the
     stated aim of an editable tree and the read-only Tree.)
+
+46. The compile-time work is split into separate constant evaluations, so that
+    large grammars stay within the compilers' default limits (decision 37 holds,
+    and no consumer is given a flag). Why: measured, a grammar of C99's size
+    would need about 3.5 to 4 million steps in one evaluation against Clang's
+    1,048,576, and Clang's limit applies to each evaluation separately. Chosen
+    by the maintainer on 2027-01-01, over optimising the one evaluation (which
+    might not be enough), reversing decision 37, or starting C99 with a flag.
 
 The header block, on every source file:
 
