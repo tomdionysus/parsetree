@@ -8,6 +8,7 @@
 # One CI step on Debian 13, in GitHub's runner or a local debian:trixie container;
 # .github/workflows/ci.yml runs each as its own job.
 #
+#   tools/ci.sh fetch      the conformance suites, into build/fetched (the test steps fetch first)
 #   tools/ci.sh check      the header block on every source, and clang-format
 #   tools/ci.sh release    g++ release build, warnings as errors, and the tests
 #   tools/ci.sh clang      the same with clang++
@@ -46,7 +47,28 @@ sources() {
   fi
 }
 
+# The conformance suites, each at the commit its results were recorded at, into build/fetched: test data,
+# never linked and never copied into the repository (the design, section 11). JSONTestSuite is under the
+# MIT licence.
+fetch() {
+  fetch_one JSONTestSuite https://github.com/nst/JSONTestSuite.git 1ef36fa01286573e846ac449e8683f8833c5b26a test_parsing
+}
+
+fetch_one() {
+  dir="$top/build/fetched/$1"
+  if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" = "$3" ]; then
+    return
+  fi
+  rm -rf "$dir"
+  git clone --quiet --filter=blob:none --no-checkout "$2" "$dir"
+  git -C "$dir" sparse-checkout set "$4"
+  git -C "$dir" checkout --quiet "$3"
+}
+
 case "$step" in
+  fetch)
+    fetch
+    ;;
   check)
     cd "$top"
     missing=0
@@ -64,14 +86,17 @@ case "$step" in
     echo "check: $(echo "$files" | wc -l) files are formatted"
     ;;
   release)
+    fetch
     configure release -DCMAKE_BUILD_TYPE=Release
     "$out/release/parsetree_tests"
     ;;
   clang)
+    fetch
     CXX=clang++ configure clang -DCMAKE_BUILD_TYPE=Release
     "$out/clang/parsetree_tests"
     ;;
   asan)
+    fetch
     configure asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPARSETREE_WARNINGS_AS_ERRORS=OFF \
       -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined" \
       -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
@@ -88,6 +113,7 @@ case "$step" in
     "$out/package/consumer/consumer" "$version"
     ;;
   coverage)
+    fetch
     configure coverage -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=--coverage -DCMAKE_EXE_LINKER_FLAGS=--coverage
     find "$out/coverage" -name '*.gcda' -delete
     (cd "$out/coverage" && ./parsetree_tests)
@@ -99,7 +125,7 @@ case "$step" in
     lcov --summary "$out/coverage.info" --ignore-errors "$ignore"
     ;;
   *)
-    echo "usage: tools/ci.sh check|release|clang|asan|package|coverage" >&2
+    echo "usage: tools/ci.sh fetch|check|release|clang|asan|package|coverage" >&2
     exit 2
     ;;
 esac

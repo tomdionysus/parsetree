@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 39.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 40.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -24,19 +24,18 @@ Also committed: **the pattern state** (design section 5), in `pattern.h`:
 - JSON numbers are RFC 8259's pattern, and JSON's `Document` is a `take(0u)`;
 - decision 39 (outcomes that are one choice).
 
-The checks cost 151,552 steps on JSON.
+Uncommitted, all gates passed: **JSON strings by RFC 8259** (decision 40),
+and **the conformance test**. `tools/ci.sh fetch` clones JSONTestSuite at
+1ef36fa into `build/fetched/`, and the test steps fetch first. The
+`Conformance.JsonTestSuite` test skips when the suite is missing. All 318 files
+pass: every `y_` file has no error node, every `n_` file has one or stops at a
+limit, and all that complete round trip. 54 of 54 pass. The checks now cost
+294,912 steps on JSON (from 151,552).
 
 Next, in order:
-1. JSON conformance. JSONTestSuite's `test_parsing` (318 files, at 1ef36fa)
-   is in `build/fetched/JSONTestSuite`; `build/suite_probe.cpp` (scratch) runs
-   it. With the number pattern: no `y_` file has an error node. 20 `n_` files
-   have none: 18 string escapes and control bytes, and two `n_structure` files
-   of 100,000 and 50,000 opens, which stop at the default return-depth limit of
-   4,096 (status `stopped_at_limit`, as designed) and round trip with a deeper
-   limit. Strings need a tree-shape choice first: a content pattern followed by
-   a closing-quote state gives `"abc` at end as `str'abc' unterm''`, not today's
-   `unterm'abc'`. Ask the maintainer. Then a suite test under `parsetree/test/`,
-   measurement on the cluster, and the speed target (decision 14).
+1. Commit ("Check JSON strings by RFC 8259; run JSONTestSuite"), push and
+   watch CI. Then measure JSON's speed on the cluster, for the speed target
+   (decision 14).
 2. Before C99, measure the checks on a grammar of C99's size (decision 37).
    `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 
@@ -52,9 +51,11 @@ and 7. Still here, as JSON detail:
   of a bad value or key, or an interior node for a member whose key is not a
   string), `junk` (between elements, or after the value), `missing` (an empty
   leaf for an absent key or value), `missing_colon`, `truncated` (an empty leaf
-  for a value or member cut off by the end), `unclosed` (an empty leaf closing
-  a container cut off by the end), `unterminated` (a string or key cut off by
-  the end). A match that runs out of input partway through a key is a
+  for a value or member cut off by the end, or the text of a number cut off by
+  it), `unclosed` (an empty leaf closing a container cut off by the end),
+  `unterminated` (an empty leaf for the closing quote of a string or key cut
+  off by the end), `invalid` (a string's bytes from the first that RFC 8259
+  does not allow to the closing quote). A match that runs out of input partway through a key is a
   `no_match`: JSON sends it to the number and junk states, so `tru` is an error
   leaf.
 
@@ -205,6 +206,15 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     JSON's `no_match >> go<Number>` and `end >> go<Number>` begin alike, and no
     plugin change short of a new kind avoided it. Taken by the session, open to
     reversal.
+
+40. A JSON string holds its content up to the first byte RFC 8259 does not
+    allow there. From that byte to the closing quote is an `invalid` leaf. A
+    closing quote that the end of input cut off is an empty `unterminated` leaf,
+    so `"abc` gives `str'abc' unterm''`. Why: it is the plugin's rule for every
+    other missing token, and it needs no engine change. `invalid` is a kind of
+    its own because an `error` leaf after a string is also what `["a",\x]`
+    gives, and the writer could not tell the two apart. The maintainer's choice,
+    over a string leaf that holds its closing quote, or a new engine option.
 
 The header block, on every source file:
 

@@ -37,7 +37,8 @@ cmake --build build
 ```
 
 `tools/ci.sh <step>` runs one step of the hosted CI: `check`, `release`, `clang`,
-`asan`, `package` or `coverage`.
+`asan`, `package` or `coverage`. `tools/ci.sh fetch` puts the conformance suites
+in `build/fetched`; the conformance test skips a suite that is not there.
 
 ## Use
 

@@ -72,3 +72,10 @@ Newest first.
     151,552 constant-evaluation steps. JSONTestSuite: no `y_` file with an
     error node, 20 `n_` files without one (18 strings, 2 past the default
     return-depth limit).
+  - JSON strings by RFC 8259 (decision 40): a content pattern, a closing-quote
+    state, and an `invalid` leaf for what the content cannot hold. The
+    conformance test, `Conformance.JsonTestSuite`, over JSONTestSuite's
+    `test_parsing` at 1ef36fa, fetched by `tools/ci.sh fetch`: all 318 files as
+    the suite requires, and each that completes round trips. 54 of 54; the
+    configure rejects each of 8 faults; `check` (27 files) and `package` clean;
+    JSON builds at 294,912 constant-evaluation steps.

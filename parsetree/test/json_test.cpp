@@ -25,8 +25,8 @@ namespace {
 using namespace parsetree;
 namespace json = parsetree::plugins::json;
 
-constexpr std::array<const char*, 16> names = {"obj",  "arr", "mem",  "key",  "str",    "num",   "true",     "false",
-                                               "null", "err", "junk", "miss", "mcolon", "trunc", "unclosed", "unterm"};
+constexpr std::array<const char*, 17> names = {"obj", "arr",  "mem",  "key",    "str",   "num",      "true",   "false", "null",
+                                               "err", "junk", "miss", "mcolon", "trunc", "unclosed", "unterm", "inval"};
 
 void render(const Tree& tree, std::uint32_t n, std::string& out) {
   const Node& node = tree[n];
@@ -85,6 +85,33 @@ TEST(Json, ANumberIsRfc8259s) {
   EXPECT_EQ(parse("[-"), "(arr trunc'-' unclosed'')");
 }
 
+// RFC 8259, section 7. A string holds its content up to the first byte the RFC does not allow there; from
+// that byte to the closing quote is invalid, and a closing quote the end of input cut off is unterminated.
+TEST(Json, AStringHoldsWhatRfc8259Allows) {
+  EXPECT_EQ(parse("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\""), "str'\\\"\\\\\\/\\b\\f\\n\\r\\t'");
+  EXPECT_EQ(parse("\"\\u00e9\\uD834\\uDD1E\""), "str'\\u00e9\\uD834\\uDD1E'");
+  EXPECT_EQ(parse("\"caf\xc3\xa9 \x7f\""), "str'caf\xc3\xa9 \x7f'");
+  EXPECT_EQ(parse("\"a\\xb\""), "str'a' inval'\\xb'");
+  EXPECT_EQ(parse("\"a\\u12\""), "str'a' inval'\\u12'");
+  EXPECT_EQ(parse(std::string_view("\"a\tb\x01\\\"c\"", 9)), "str'a' inval'\tb\x01\\\"c'");
+  EXPECT_EQ(parse(std::string_view("\"\0\"", 3)), std::string("str'' inval'\0'", 14));
+  EXPECT_EQ(parse("[\"a\\x\"]"), "(arr str'a' inval'\\x')");
+  EXPECT_EQ(parse("[\"a\",\\x]"), "(arr str'a' err'\\x')");
+}
+
+TEST(Json, AStringCutOffByTheEndOfInputIsUnterminated) {
+  EXPECT_EQ(parse("\""), "str'' unterm''");
+  EXPECT_EQ(parse("\"a\\"), "str'a' inval'\\' unterm''");
+  EXPECT_EQ(parse("\"a\\u1"), "str'a' inval'\\u1' unterm''");
+  EXPECT_EQ(parse("[\"a\\\""), "(arr str'a\\\"' unterm'' unclosed'')");
+}
+
+TEST(Json, AKeyHoldsWhatAStringHolds) {
+  EXPECT_EQ(parse("{\"a\\n\":1}"), "(obj (mem key'a\\n' num'1'))");
+  EXPECT_EQ(parse("{\"a\\q\":1}"), "(obj (mem key'a' inval'\\q' num'1'))");
+  EXPECT_EQ(parse("{\"a\\q"), "(obj (mem key'a' inval'\\q' unterm'') unclosed'')");
+}
+
 TEST(Json, Arrays) {
   EXPECT_EQ(parse("[]"), "(arr)");
   EXPECT_EQ(parse("[ 1 , [true] ,\"x\"]"), "(arr num'1' (arr true'true') str'x')");
@@ -136,8 +163,8 @@ TEST(Json, TheEndOfInputIsTruncated) {
   EXPECT_EQ(parse("[1,"), "(arr num'1' trunc'' unclosed'')");
   EXPECT_EQ(parse("{\"a\""), "(obj (mem key'a') unclosed'')");
   EXPECT_EQ(parse("{\"a\":"), "(obj (mem key'a' trunc'') unclosed'')");
-  EXPECT_EQ(parse("\"abc"), "unterm'abc'");
-  EXPECT_EQ(parse("{\"ab"), "(obj (mem unterm'ab') unclosed'')");
+  EXPECT_EQ(parse("\"abc"), "str'abc' unterm''");
+  EXPECT_EQ(parse("{\"ab"), "(obj (mem key'ab' unterm'') unclosed'')");
   EXPECT_EQ(parse("tru"), "err'tru'");
 }
 
@@ -223,6 +250,13 @@ TEST(Json, EveryInputTilesAndRoundTrips) {
                             "{]",
                             "[}",
                             "\"\\",
+                            "\"a\\xb\"",
+                            "\"a\\u1",
+                            "{\"a\\q\":1}",
+                            "{\"a\\q",
+                            "[\"a\\x\"]",
+                            "[\"a\",\\x]",
+                            "\"a\tb\x01\\\"c\"",
                             "tru",
                             "{{{",
                             "[[[",
