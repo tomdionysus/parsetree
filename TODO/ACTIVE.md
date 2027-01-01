@@ -29,8 +29,30 @@ warnings as errors, AppleClang 17; `tools/ci.sh check` and `package` clean.
 CI on 05a19ad failed under GCC 14 (an enumerator `end` shadowing
 `parsetree::end`); a18cd5b renames it `finished`: CI green, nine jobs.
 
-Next, in order: (3) the reversibility check of decision 36 at compile time,
-and a writer test with an edited leaf once the tree has edits; (4) the other compile-time checks
+Also committed after de98436: the reversibility check (decision 36) in
+`grammar.h`, run by `grammar()`, and the writer on the same rules.
+- The "ahead" analysis: what may follow the cursor, a set of next bytes or the
+  end (`after_skip`, `step`, `flow`, following the engine's routines). The check
+  takes each reachable state; the outcomes possible there must begin with tree
+  events no two share (`first_events`, which searches as the writer does), and
+  consumed text must be in a leaf or be one fixed key. A fault stops the build
+  with a note such as `writer_cannot_tell_apart(17, 0, 1)` (state, outcome,
+  outcome). The writer keeps the same ahead state and weighs only possible
+  outcomes.
+- The engine: a match walk that runs out of input partway through a key is now
+  `no_match`; `end` means the cursor is at the end of input. Why: under the old
+  rule `tru` at the end and `tru]` took different outcomes to one tree.
+- Faults the check found, fixed: JSON `MemberEnd` (`no_match` and `end` alike)
+  is now a take of nothing; the engine test grammar `kinds` gained the kinds
+  `len`, `missing` and `cut` (`#x` and `x` gave one tree, and a count was in no
+  leaf).
+- Gate: 44 of 44. Cost: the JSON check takes 100,000 to 250,000 constexpr steps
+  (Clang's default limit is about 1,048,576), so a C99-sized grammar would fail.
+  To do before C99: make `first_events` cheaper (compute per state once).
+
+Next, in order: (3) fold the settled semantics, decision 36 and the ahead
+analysis into the design, sections 3, 7 and 8;
+(4) the other compile-time checks
 (reachability, progress, balance, handles, kinds) and compile-fail tests;
 (5) JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers
 and strings, measurement on the cluster, and the speed target with the
@@ -46,8 +68,10 @@ engine passes):
   outcomes (match: no_match, end; until: end; span: matched, no_match, end;
   take: done, end).
 - `end`: `until` and `take` consume to the end of input and that is their token;
-  `match` and `span` consume nothing. A match walk that runs out of input with no
-  key passed is `end` ("tru" at the end), not `no_match`.
+  `match` and `span` consume nothing. `end` means the cursor is at the end of
+  input: a match walk that runs out of input partway through a key, with no key
+  passed, is `no_match` ("tru" at the end; changed while writing the check, see
+  "In progress").
 - The boundary applies only to a key whose last byte is in the boundary set, so
   `{` followed by a letter still matches.
 - `until` consumes its content and the terminator; the content is the token (a
@@ -66,8 +90,9 @@ engine passes):
   leaf for an absent key or value), `missing_colon`, `truncated` (an empty leaf
   for a value or member cut off by the end), `unclosed` (an empty leaf closing
   a container cut off by the end), `unterminated` (a string or key cut off by
-  the end). A match that runs out of input partway through a key consumed
-  nothing: JSON sends that to the numberand junk states, so `tru` is an error leaf.
+  the end). A match that runs out of input partway through a key is a
+  `no_match`: JSON sends it to the number and junk states, so `tru` is an error
+  leaf.
 
 Next, in order:
 

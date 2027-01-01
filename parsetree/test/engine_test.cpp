@@ -20,7 +20,7 @@ namespace {
 
 using namespace parsetree;
 
-enum class K : std::uint16_t { a, b, c, word, rest };
+enum class K : std::uint16_t { a, b, c, word, rest, len, missing, cut };
 
 // Records every event as text, so a test states the events it expects.
 struct Recorder {
@@ -61,7 +61,29 @@ TEST(Match, NoMatchConsumesNothing) { EXPECT_EQ(events("xyz"), "leaf4[0,3) "); }
 
 TEST(Match, EndOfInputIsNotNoMatch) { EXPECT_EQ(events(""), ""); }
 
-// Until with an escape, span, take by a captured register, a skip rule, call and ret.
+// The end outcome means the cursor is at the end of input. A walk that runs out of input partway through
+// a key is a no_match: there are bytes left, and it consumed none of them.
+namespace prefix {
+struct Keys;
+struct Rest;
+struct Keys : Match {
+  static constexpr auto rule = match(on("abc") >> leaf(K::b) >> stop(), no_match >> go<Rest>(), end >> leaf(K::a) >> stop());
+};
+struct Rest : Until {
+  static constexpr auto rule = until(end >> leaf(K::rest) >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Keys, Rest>();
+}  // namespace prefix
+
+TEST(Match, AWalkThatRunsOutPartwayThroughAKeyIsNoMatch) {
+  Recorder r;
+  Workspace ws;
+  parse<prefix::grammar>("ab", ws, r);
+  EXPECT_EQ(r.out, "leaf4[0,2) ");
+}
+
+// Until with an escape, span, take by a captured register, a skip rule, call and ret. Like every grammar,
+// it is one the writer can reverse: a count, or its absence, is a leaf.
 namespace kinds {
 inline constexpr SkipRule spaces = skip(bytes(" "), comment("/*", "*/"));
 struct Top;
@@ -80,10 +102,11 @@ struct Str : Until {
   static constexpr auto rule = until(on("\"") >> leaf(K::a) >> go<Top>(), end >> leaf(K::rest) >> stop());
 };
 struct Len : Span {
-  static constexpr auto rule = span(range('0', '9'), matched >> capture(reg(0)) >> go<Colon>(), no_match >> go<Top>(), end >> stop());
+  static constexpr auto rule = span(range('0', '9'), matched >> capture(reg(0)) >> leaf(K::len) >> go<Colon>(), no_match >> leaf(K::missing) >> go<Top>(),
+                                    end >> leaf(K::cut) >> stop());
 };
 struct Colon : Match {
-  static constexpr auto rule = match(on(":") >> go<Bytes>(), no_match >> go<Top>(), end >> stop());
+  static constexpr auto rule = match(on(":") >> go<Bytes>(), no_match >> leaf(K::missing) >> go<Top>(), end >> leaf(K::cut) >> stop());
 };
 struct Bytes : Take {
   static constexpr auto rule = take(reg(0), done >> leaf(K::b) >> go<Top>(), end >> leaf(K::rest) >> stop());
@@ -108,9 +131,9 @@ TEST(Until, AnEscapedTerminatorIsContent) { EXPECT_EQ(run("\"a\\\"b\""), "lit[0,
 
 TEST(Until, EndConsumesToTheEndOfInput) { EXPECT_EQ(run("\"abc"), "lit[0,1) leaf4[1,4) "); }
 
-TEST(Take, ConsumesTheCountCapturedInARegister) { EXPECT_EQ(run("#3:a\"(x"), "lit[0,1) lit[1,2) lit[2,3) leaf1[3,6) leaf3[6,7) "); }
+TEST(Take, ConsumesTheCountCapturedInARegister) { EXPECT_EQ(run("#3:a\"(x"), "lit[0,1) leaf5[1,2) lit[2,3) leaf1[3,6) leaf3[6,7) "); }
 
-TEST(Take, EndConsumesWhatRemains) { EXPECT_EQ(run("#9:ab"), "lit[0,1) lit[1,2) lit[2,3) leaf4[3,5) "); }
+TEST(Take, EndConsumesWhatRemains) { EXPECT_EQ(run("#9:ab"), "lit[0,1) leaf5[1,2) lit[2,3) leaf4[3,5) "); }
 
 TEST(Skip, SpacesAndCommentsAreTrivia) { EXPECT_EQ(run("  /* c */ x /* open"), "triv[0,10) leaf3[10,11) triv[11,19) "); }
 

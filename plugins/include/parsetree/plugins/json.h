@@ -78,7 +78,7 @@ struct Trailing : Span {
   static constexpr auto rule = span(~bytes(" \t\n\r"), matched >> leaf(Kind::junk) >> go<After>(), no_match >> stop(), end >> stop());
 };
 
-// A match that runs out of input partway through a key has consumed nothing: the number and junk states
+// A match that runs out of input partway through a key is a no_match: the number and junk states
 // that follow take those bytes.
 struct Value : Match {
   static constexpr auto skip = whitespace;
@@ -149,8 +149,9 @@ struct Colon : Match {
   static constexpr auto rule =
       match(on(":") >> call<Value, MemberEnd>(), no_match >> leaf(Kind::missing_colon) >> call<Value, MemberEnd>(), end >> close() >> ret());
 };
-struct MemberEnd : Match {
-  static constexpr auto rule = match(no_match >> close() >> ret(), end >> close() >> ret());
+// Closes the member once its value returns: a take of nothing, whose only outcome is done.
+struct MemberEnd : Take {
+  static constexpr auto rule = take(0u, done >> close() >> ret(), end >> close() >> ret());
 };
 
 }  // namespace states

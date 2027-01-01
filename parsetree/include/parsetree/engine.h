@@ -146,7 +146,7 @@ class Engine {
       }
     }
     c.tb = c.te = c.cur;
-    if (best == none) return p >= c.size ? end_o : no_match_o;
+    if (best == none) return c.cur >= c.size ? end_o : no_match_o;
     if constexpr (!st.set.empty()) {
       if (st.set.has(best_byte) && best_end < c.size && st.set.has(c.in[best_end])) return no_match_o;
     }

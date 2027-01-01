@@ -75,7 +75,11 @@ class Writer {
     std::uint32_t depth;
     const Frame* pushed;
   };
-  using Visited = std::array<bool, N>;
+  // The states a search has been through, with what may lie ahead of each: a state is searched again only
+  // when more may lie ahead of it than before, as in the check.
+  struct Seen {
+    std::array<detail::Ahead, N> ahead{};
+  };
 
  public:
   // Writes the tree to out, which has append(const char*, std::size_t). The source is the one the tree
@@ -90,6 +94,7 @@ class Writer {
     std::uint32_t scur = 0;
     std::uint32_t idle = 0;
     std::uint32_t s = 0;
+    detail::Ahead ahead = detail::anything;
 
     while (s < N) {
       const StateEntry& st = G.states[s];
@@ -99,26 +104,31 @@ class Writer {
         scur = q;
       }
 
+      // Only the outcomes the parse could have taken here are weighed, as the check weighed them.
+      const detail::Ahead here = detail::after_skip(G, st.skip, ahead);
       const Event e = events.peek();
       const std::uint32_t fallback = no_match_of(st);
       std::uint32_t o = none;
       for (std::uint32_t i = 0; i < st.outcome_count && o == none; ++i) {
-        Visited visited{};
-        if (i != fallback && begins(st.outcomes + i, e, Stack{returns, depth, nullptr}, visited)) o = i;
+        detail::Ahead after{};
+        if (i == fallback || !detail::step(G, st, i, here, after)) continue;
+        Seen seen{};
+        if (begins(st.outcomes + i, e, Stack{returns, depth, nullptr}, after, seen)) {
+          o = i;
+          ahead = after;
+        }
       }
-      if (o == none) o = fallback;
+      if (o == none && fallback != none && detail::step(G, st, fallback, here, ahead)) o = fallback;
       if (o == none) return false;
 
       const Transition& t = G.transitions[st.outcomes + o];
       const bool key = o < st.outcome_count - fixed(st.kind);
       // A match's key is the leaf's text when it makes a leaf, and a literal otherwise.
+      // The check has shown that any other text an outcome consumes is in a leaf.
       if (st.kind == StateKind::match && key && !t.leaf) {
         const std::string_view k = first_key(st, o);
         out.append(k.data(), k.size());
         scur += static_cast<std::uint32_t>(k.size());
-      } else if (st.kind != StateKind::match && !t.leaf && consumes(st, o)) {
-        // A consuming state with no leaf left no trace of its text.
-        return false;
       }
 
       bool moved = false;
@@ -166,9 +176,6 @@ class Writer {
     return st.kind == StateKind::match || st.kind == StateKind::span ? st.outcome_count - 2 : none;
   }
 
-  // Whether the outcome's token is text the tree must hold: until and take always, span when it matched.
-  static constexpr bool consumes(const StateEntry& st, std::uint32_t o) { return st.kind != StateKind::span || o == 0; }
-
   static std::string_view first_key(const StateEntry& st, std::uint32_t o) {
     for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
       if (G.keys[k].outcome == o) return G.key(k);
@@ -182,31 +189,33 @@ class Writer {
     return e.type == want && e.kind == static_cast<std::uint16_t>(a.arg);
   }
 
-  // Whether the path through transition t begins with event e.
-  static bool begins(std::uint32_t t, const Event& e, Stack rs, Visited& visited) {
+  // Whether the path through transition t, with c ahead after it, begins with event e.
+  static bool begins(std::uint32_t t, const Event& e, Stack rs, const detail::Ahead& c, Seen& seen) {
     const Transition& tr = G.transitions[t];
     for (std::uint32_t a = tr.actions; a < tr.actions + tr.action_count; ++a) {
       const Action& act = G.actions[a];
       if (act.kind == ActionKind::open || act.kind == ActionKind::leaf || act.kind == ActionKind::close) return fits(act, e);
     }
-    if (tr.move == MoveKind::go) return state_begins(tr.target, e, rs, visited);
+    if (tr.move == MoveKind::go) return state_begins(tr.target, e, rs, c, seen);
     if (tr.move == MoveKind::call) {
       const Frame f{tr.resume, rs.pushed};
-      return state_begins(tr.target, e, Stack{rs.base, rs.depth, &f}, visited);
+      return state_begins(tr.target, e, Stack{rs.base, rs.depth, &f}, c, seen);
     }
     if (tr.move == MoveKind::ret) {
-      if (rs.pushed != nullptr) return state_begins(rs.pushed->state, e, Stack{rs.base, rs.depth, rs.pushed->below}, visited);
-      if (rs.depth > 0) return state_begins(rs.base[rs.depth - 1], e, Stack{rs.base, rs.depth - 1, nullptr}, visited);
+      if (rs.pushed != nullptr) return state_begins(rs.pushed->state, e, Stack{rs.base, rs.depth, rs.pushed->below}, c, seen);
+      if (rs.depth > 0) return state_begins(rs.base[rs.depth - 1], e, Stack{rs.base, rs.depth - 1, nullptr}, c, seen);
     }
     return e.type == Type::finished;
   }
 
-  static bool state_begins(std::uint32_t s, const Event& e, Stack rs, Visited& visited) {
-    if (visited[s]) return false;
-    visited[s] = true;
+  static bool state_begins(std::uint32_t s, const Event& e, Stack rs, const detail::Ahead& c, Seen& seen) {
+    if (c.impossible() || c.within(seen.ahead[s])) return false;
+    seen.ahead[s] = seen.ahead[s] | c;
     const StateEntry& st = G.states[s];
+    const detail::Ahead a = detail::after_skip(G, st.skip, seen.ahead[s]);
     for (std::uint32_t i = 0; i < st.outcome_count; ++i) {
-      if (begins(st.outcomes + i, e, rs, visited)) return true;
+      detail::Ahead after{};
+      if (detail::step(G, st, i, a, after) && begins(st.outcomes + i, e, rs, after, seen)) return true;
     }
     return false;
   }

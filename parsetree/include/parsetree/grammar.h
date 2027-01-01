@@ -290,6 +290,8 @@ struct StateEntry {
 template <std::size_t NS, std::size_t NO, std::size_t NA, std::size_t NC, std::size_t NT, std::size_t NK>
 struct Machine {
   static constexpr std::uint32_t state_count = NS;
+  static constexpr std::size_t transition_count = NO;
+  static constexpr std::size_t action_count = NA;
   std::uint32_t registers = 0;
   std::array<StateEntry, NS> states{};
   std::array<Transition, NO> transitions{};
@@ -619,6 +621,376 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
   st.skip.any = !S::skip.empty();
 }
 
+// ---------------------------------------------------------------------------------------------------
+// What may lie ahead of the cursor, as the grammar alone tells it: the next byte is one of a set, or the
+// input is at its end. The checks and the writer read the same rules, so the writer only ever weighs
+// outcomes the parse could have taken where it stands.
+
+constexpr ByteSet meet(ByteSet a, const ByteSet& b) { return a - ~b; }
+
+struct Ahead {
+  ByteSet next{};
+  bool end = false;
+  constexpr bool impossible() const { return next.empty() && !end; }
+  constexpr bool within(const Ahead& o) const { return (next - o.next).empty() && (!end || o.end); }
+  friend constexpr Ahead operator|(Ahead a, const Ahead& b) {
+    a.next = a.next | b.next;
+    a.end = a.end || b.end;
+    return a;
+  }
+};
+
+inline constexpr Ahead anything{~ByteSet{}, true};
+inline constexpr Ahead at_end{ByteSet{}, true};
+
+// After the state's skip rule: unchanged if the next byte cannot start trivia, else anything not a space.
+template <class M>
+constexpr Ahead after_skip(const M& m, const SkipEntry& k, const Ahead& a) {
+  if (!k.any) return a;
+  ByteSet starts = k.space;
+  for (std::uint32_t i = 0; i < k.comments; ++i) starts.add(static_cast<unsigned char>(m.chars[k.open[i]]));
+  if (meet(a.next, starts).empty()) return a;
+  return Ahead{~k.space, true};
+}
+
+// The bytes a match state's keys for outcome o start with, in either case when the state folds case; all
+// its keys' first bytes when o is none.
+template <class M>
+constexpr ByteSet first_bytes(const M& m, const StateEntry& st, std::uint32_t o) {
+  ByteSet f;
+  for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
+    if (o != none && m.keys[k].outcome != o) continue;
+    const auto b = static_cast<unsigned char>(m.chars[m.keys[k].offset]);
+    f.add(b);
+    if (st.fold && b >= 'A' && b <= 'Z') f.add(static_cast<unsigned char>(b + ('a' - 'A')));
+    if (st.fold && b >= 'a' && b <= 'z') f.add(static_cast<unsigned char>(b - ('a' - 'A')));
+  }
+  return f;
+}
+
+// Whether a match state's keys are all one byte, none of them in its boundary: its no_match then says the
+// next byte starts no key.
+template <class M>
+constexpr bool single_bytes(const M& m, const StateEntry& st) {
+  for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
+    if (m.keys[k].length != 1) return false;
+  }
+  return meet(first_bytes(m, st, none), st.set).empty();
+}
+
+// Whether outcome o of st can happen with a ahead of the cursor, a taken after the state's skip, and if so
+// what lies ahead after it. It follows the engine's routines: walk, scan, run_span and run_take.
+template <class M>
+constexpr bool step(const M& m, const StateEntry& st, std::uint32_t o, const Ahead& a, Ahead& after) {
+  if (a.impossible()) return false;
+  switch (st.kind) {
+    case StateKind::match: {
+      const std::uint32_t keys = st.outcome_count - 2;
+      if (o < keys) {
+        if (meet(a.next, first_bytes(m, st, o)).empty()) return false;
+        after = anything;
+        return true;
+      }
+      if (o == keys) {
+        const ByteSet rest = single_bytes(m, st) ? a.next - first_bytes(m, st, none) : a.next;
+        if (rest.empty()) return false;
+        after = Ahead{rest, false};
+        return true;
+      }
+      if (!a.end) return false;
+      after = at_end;
+      return true;
+    }
+    case StateKind::until:
+      if (o < st.outcome_count - 1) {
+        if (a.next.empty()) return false;
+        after = anything;
+        return true;
+      }
+      after = at_end;
+      return true;
+    case StateKind::span:
+      if (o == 0) {
+        if (st.min > 0 && meet(a.next, st.set).empty()) return false;
+        after = Ahead{~st.set, true};
+        return true;
+      }
+      if (st.min == 0) return false;
+      if (o == 1) {
+        const ByteSet rest = st.min == 1 ? a.next - st.set : a.next;
+        if (rest.empty()) return false;
+        after = Ahead{rest, false};
+        return true;
+      }
+      if (st.min == 1) {
+        if (!a.end) return false;
+        after = at_end;
+        return true;
+      }
+      after = Ahead{meet(a.next, st.set), a.end};
+      return !after.impossible();
+    case StateKind::take: {
+      const bool zero = st.count_reg == none && st.count == 0;
+      if (o == 0) {
+        if (zero) {
+          after = a;
+          return true;
+        }
+        if (st.count_reg == none && a.next.empty()) return false;
+        after = anything;
+        return true;
+      }
+      if (zero) return false;
+      after = at_end;
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The reversibility check (decision 36). The writer, at each state, takes the first outcome whose path
+// begins with the tree's next event, and no_match only when none does. So the outcomes a state can take
+// where it stands must begin with events no two of them share, and whatever an outcome consumes must be
+// in a leaf, or be a literal the grammar fixes.
+
+// These stop the compiler with the state and outcomes in the note that names the call.
+constexpr void writer_cannot_tell_apart(std::uint32_t state, std::uint32_t outcome, std::uint32_t other) {
+  if (state != none || outcome != other)
+    configuration_error("two outcomes of a state may begin with the same tree event, so the writer cannot tell which was taken");
+}
+constexpr void text_not_in_the_tree(std::uint32_t state, std::uint32_t outcome) {
+  if (state != none || outcome != none)
+    configuration_error(
+        "an outcome consumes text no leaf holds and the grammar does not fix: a key set of several keys, a folded key, or an until, span or take with no leaf");
+}
+constexpr void check_out_of_room(std::uint32_t state) {
+  if (state != none) configuration_error("the reversibility check ran out of room: a grammar this tangled is not checked");
+}
+
+template <class M>
+struct Flow {
+  static constexpr std::uint32_t N = M::state_count;
+  static constexpr std::uint32_t W = (N + 1 + 63) / 64;
+  // What may lie ahead as each state is entered; impossible for a state no path reaches.
+  std::array<Ahead, N> in{};
+  // The states a ret in each state may continue in; bit N is the empty return stack.
+  std::array<std::array<std::uint64_t, W>, N> rets{};
+
+  constexpr bool ret_to(std::uint32_t s, std::uint32_t r) const { return ((rets[s][r >> 6] >> (r & 63u)) & 1u) != 0; }
+  constexpr bool add_ret(std::uint32_t s, std::uint32_t r) {
+    if (ret_to(s, r)) return false;
+    rets[s][r >> 6] |= std::uint64_t{1} << (r & 63u);
+    return true;
+  }
+  constexpr bool add_rets(std::uint32_t s, std::uint32_t from) {
+    bool changed = false;
+    for (std::uint32_t w = 0; w < W; ++w) {
+      const std::uint64_t v = rets[s][w] | rets[from][w];
+      changed = changed || v != rets[s][w];
+      rets[s][w] = v;
+    }
+    return changed;
+  }
+  constexpr bool enter(std::uint32_t s, const Ahead& a) {
+    if (a.within(in[s])) return false;
+    in[s] = in[s] | a;
+    return true;
+  }
+};
+
+// Every state's entry and return targets, to a fixpoint from the entry state.
+template <class M>
+constexpr Flow<M> flow(const M& m) {
+  Flow<M> f{};
+  f.in[0] = anything;
+  f.add_ret(0, M::state_count);
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (std::uint32_t s = 0; s < M::state_count; ++s) {
+      if (f.in[s].impossible()) continue;
+      const StateEntry& st = m.states[s];
+      const Ahead a = after_skip(m, st.skip, f.in[s]);
+      for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+        Ahead c{};
+        if (!step(m, st, o, a, c)) continue;
+        const Transition& t = m.transitions[st.outcomes + o];
+        if (t.move == MoveKind::go) {
+          changed = f.enter(t.target, c) || changed;
+          changed = f.add_rets(t.target, s) || changed;
+        } else if (t.move == MoveKind::call) {
+          changed = f.enter(t.target, c) || changed;
+          changed = f.add_ret(t.target, t.resume) || changed;
+          changed = f.add_rets(t.resume, s) || changed;
+        } else if (t.move == MoveKind::ret) {
+          for (std::uint32_t r = 0; r < M::state_count; ++r) {
+            if (f.ret_to(s, r)) changed = f.enter(r, c) || changed;
+          }
+        }
+      }
+    }
+  }
+  return f;
+}
+
+// The tree events a path can begin with: each open or leaf by the first action of its kind and argument,
+// then close, then the end of the events.
+template <class M>
+struct Events {
+  static constexpr std::size_t close = M::action_count;
+  static constexpr std::size_t finished = M::action_count + 1;
+  std::array<std::uint64_t, (M::action_count + 2 + 63) / 64> bits{};
+  constexpr void add(std::size_t e) { bits[e >> 6] |= std::uint64_t{1} << (e & 63u); }
+  constexpr bool meets(const Events& o) const {
+    for (std::size_t w = 0; w < bits.size(); ++w) {
+      if ((bits[w] & o.bits[w]) != 0) return true;
+    }
+    return false;
+  }
+};
+
+template <class M>
+constexpr std::size_t event_of(const M& m, const Action& a) {
+  if (a.kind == ActionKind::close) return Events<M>::close;
+  for (std::size_t i = 0; i < M::action_count; ++i) {
+    if (m.actions[i].kind == a.kind && m.actions[i].arg == a.arg) return i;
+  }
+  return Events<M>::close;
+}
+
+constexpr bool is_tree_action(const Action& a) { return a.kind == ActionKind::open || a.kind == ActionKind::leaf || a.kind == ActionKind::close; }
+
+// The events the path through outcome o of state s can begin with, where c lies ahead after the outcome.
+// It follows the writer's search: calls push, a ret pops or continues where the state may return to, and a
+// state is searched again only when more may lie ahead of it than before. With again false, a path back
+// to s itself is not followed: that is a no_match retried, and s's other outcomes are weighed directly.
+template <class M>
+constexpr Events<M> first_events(const M& m, const Flow<M>& f, std::uint32_t s, std::uint32_t o, const Ahead& c, bool again) {
+  constexpr std::uint32_t N = M::state_count;
+  constexpr std::size_t room = 4 * N + 64;
+  struct Frame {
+    std::uint32_t state = 0;
+    std::uint32_t below = none;
+  };
+  struct Item {
+    std::uint32_t state = 0;
+    std::uint32_t frame = none;
+    std::uint32_t base = 0;
+    Ahead ahead{};
+  };
+  struct Path {
+    std::uint32_t transition = 0;
+    std::uint32_t frame = none;
+    std::uint32_t base = 0;
+    Ahead ahead{};
+  };
+  Events<M> out{};
+  std::array<Ahead, N> seen{};
+  std::array<Frame, room> frames{};
+  std::array<Item, room> items{};
+  std::size_t nframes = 0;
+  std::size_t nitems = 0;
+  if (!again) seen[s] = anything;
+
+  auto visit = [&](std::uint32_t x, std::uint32_t frame, std::uint32_t base, const Ahead& a) {
+    if (a.impossible() || a.within(seen[x])) return;
+    seen[x] = seen[x] | a;
+    if (nitems == room) check_out_of_room(s);
+    items[nitems++] = Item{x, frame, base, seen[x]};
+  };
+  auto follow = [&](const Path& p) {
+    const Transition& t = m.transitions[p.transition];
+    for (std::uint32_t a = t.actions; a < t.actions + t.action_count; ++a) {
+      if (is_tree_action(m.actions[a])) {
+        out.add(event_of(m, m.actions[a]));
+        return;
+      }
+    }
+    if (t.move == MoveKind::go) {
+      visit(t.target, p.frame, p.base, p.ahead);
+    } else if (t.move == MoveKind::call) {
+      if (nframes == room) check_out_of_room(s);
+      frames[nframes] = Frame{t.resume, p.frame};
+      visit(t.target, static_cast<std::uint32_t>(nframes++), p.base, p.ahead);
+    } else if (t.move == MoveKind::ret) {
+      if (p.frame != none) {
+        visit(frames[p.frame].state, frames[p.frame].below, p.base, p.ahead);
+      } else {
+        for (std::uint32_t r = 0; r < N; ++r) {
+          if (f.ret_to(p.base, r)) visit(r, none, r, p.ahead);
+        }
+        if (f.ret_to(p.base, N)) out.add(Events<M>::finished);
+      }
+    } else {
+      out.add(Events<M>::finished);
+    }
+  };
+
+  follow(Path{m.states[s].outcomes + o, none, s, c});
+  while (nitems > 0) {
+    const Item it = items[--nitems];
+    const StateEntry& st = m.states[it.state];
+    const Ahead a = after_skip(m, st.skip, it.ahead);
+    for (std::uint32_t i = 0; i < st.outcome_count; ++i) {
+      Ahead after{};
+      if (step(m, st, i, a, after)) follow(Path{st.outcomes + i, it.frame, it.base, after});
+    }
+  }
+  return out;
+}
+
+template <class M>
+constexpr std::uint32_t no_match_outcome(const StateEntry& st) {
+  return st.kind == StateKind::match || st.kind == StateKind::span ? st.outcome_count - 2 : none;
+}
+
+// Whether what outcome o consumes is in a leaf or fixed by the grammar.
+template <class M>
+constexpr bool text_kept(const M& m, const StateEntry& st, std::uint32_t o) {
+  const Transition& t = m.transitions[st.outcomes + o];
+  std::uint32_t keys = 0;
+  bool letters = false;
+  for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
+    if (m.keys[k].outcome != o) continue;
+    ++keys;
+    for (const char ch : m.key(k)) letters = letters || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+  }
+  switch (st.kind) {
+    case StateKind::match:
+      return o >= st.outcome_count - 2 || t.leaf || (keys == 1 && !(st.fold && letters));
+    case StateKind::until:
+      // The terminator is written from the grammar, so a key set has one.
+      return t.leaf && (o == st.outcome_count - 1 || keys == 1);
+    case StateKind::span:
+      return o != 0 || t.leaf;
+    case StateKind::take:
+      return t.leaf || (o == 0 && st.count_reg == none && st.count == 0);
+  }
+  return false;
+}
+
+template <class M>
+constexpr void check_reversible(const M& m) {
+  const Flow<M> f = flow(m);
+  for (std::uint32_t s = 0; s < M::state_count; ++s) {
+    if (f.in[s].impossible()) continue;
+    const StateEntry& st = m.states[s];
+    const Ahead a = after_skip(m, st.skip, f.in[s]);
+    const std::uint32_t fallback = no_match_outcome<M>(st);
+    for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+      Ahead ao{};
+      if (!step(m, st, o, a, ao)) continue;
+      if (!text_kept(m, st, o)) text_not_in_the_tree(s, o);
+      const Events<M> eo = first_events(m, f, s, o, ao, o != fallback);
+      for (std::uint32_t p = o + 1; p < st.outcome_count; ++p) {
+        Ahead ap{};
+        if (!step(m, st, p, a, ap)) continue;
+        if (eo.meets(first_events(m, f, s, p, ap, p != fallback))) writer_cannot_tell_apart(s, o, p);
+      }
+    }
+  }
+}
+
 }  // namespace detail
 
 // The machine of a grammar. Kind is the plugin's node-kind enumeration; the first state is the entry.
@@ -633,6 +1005,7 @@ consteval auto grammar() {
   detail::Cursor at{};
   std::uint32_t index = 0;
   ((detail::add_state<States, States...>(m, at, index), ++index), ...);
+  detail::check_reversible(m);
   return m;
 }
 
