@@ -31,11 +31,23 @@ test jobs). `tools/ci.sh fetch` clones JSONTestSuite at 1ef36fa into
 suite requires, and each that completes round trips. The checks cost 294,912
 steps on JSON.
 
+In progress: **`parsetree-bench`** (design section 13), written, all gates
+passed (58 of 58, `check` 30 files, `package`), to be committed. Its logic is
+`bench/measure.h`: documents as values and the clock as a function, tested with
+a fake clock in `bench_test.cpp` and searched by the IoC check. `bench/main.cpp`
+is the composition root. `tools/ci.sh` builds it in the test steps. On the
+laptop, JSON test data (4.8 MB): parse 213 MB/s, tree 183 MB/s, write 16 MB/s.
+The writer is the slow stage.
+
 Next, in order:
-1. Measure JSON's speed on the cluster, for the speed target (decision 14): a
-   benchmark demo under `tools/` (a composition root), over the test data and
-   a large generated document, in MB/s, against a reference parser.
-2. Before C99, measure the checks on a grammar of C99's size (decision 37).
+1. Commit and push the bench, and watch CI. A background `claim-board wait`
+   for one core is in the queue (every machine was full, neptune down). When it
+   is granted: rsync the tree to `build/` there, build Release at nice 19, run
+   `parsetree-bench` over `parsetree/test/data/json/*.json`, release. Report
+   the numbers to the maintainer for the speed target (decision 14).
+2. Then the writer's speed (16 MB/s against 180 for the tree) and the measured
+   choices of design section 10 (dispatch, trie layout, scanning).
+3. Before C99, measure the checks on a grammar of C99's size (decision 37).
    `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 
 Nobody waits on this session. The maintainer has yet to read the design (step 1

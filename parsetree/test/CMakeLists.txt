@@ -6,8 +6,10 @@
 #
 
 # One binary, run directly: ./build/parsetree_tests.
-add_executable(parsetree_tests conformance_test.cpp engine_test.cpp ioc_check_test.cpp json_test.cpp tree_test.cpp version_test.cpp)
+add_executable(parsetree_tests bench_test.cpp conformance_test.cpp engine_test.cpp ioc_check_test.cpp json_test.cpp tree_test.cpp version_test.cpp)
 target_link_libraries(parsetree_tests PRIVATE parsetree parsetree_plugins parsetree_warnings GTest::gtest_main)
+# The benchmark's measurement, bench/measure.h, is tested here.
+target_include_directories(parsetree_tests PRIVATE ${PROJECT_SOURCE_DIR})
 # The IoC check reads the library's headers where they are; the version test knows the project's number;
 # the conformance test reads the suites tools/ci.sh fetch puts in build/fetched.
 set(PARSETREE_FETCHED_DIR "${PROJECT_SOURCE_DIR}/build/fetched" CACHE PATH "Where the fetched conformance suites are")

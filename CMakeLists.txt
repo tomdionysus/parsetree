@@ -21,6 +21,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(PARSETREE_BUILD_TESTING "Build parsetree_tests (GoogleTest)" OFF)
+option(PARSETREE_BUILD_BENCH "Build parsetree-bench" OFF)
 option(PARSETREE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 # Where an install puts things; before any target names its install paths.
@@ -38,6 +39,9 @@ configure_file(parsetree/include/parsetree/version.h.in ${PROJECT_BINARY_DIR}/ge
 
 add_subdirectory(parsetree)
 add_subdirectory(plugins)
+if(PARSETREE_BUILD_BENCH)
+  add_subdirectory(bench)
+endif()
 if(PARSETREE_BUILD_TESTING)
   find_package(GTest 1.14 CONFIG REQUIRED)
   add_subdirectory(parsetree/test)

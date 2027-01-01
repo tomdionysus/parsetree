@@ -10,8 +10,9 @@
 // check": fails if a library or plugin header names one. Section 13, "Layout": header-only, no
 // .cpp in the library.
 //
-// The headers under parsetree/ and plugins/ are searched. The demos under tools/ are composition
-// roots, and the tests and fuzz targets are not the library: none of them is searched. Comments
+// The headers under parsetree/ and plugins/ are searched, and the benchmark's, under bench/. The demos
+// under tools/ and bench/main.cpp are composition roots, and the tests and fuzz targets are not the
+// library: none of them is searched. Comments
 // are not searched either: a comment naming getenv is not a call.
 
 #include <gtest/gtest.h>
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -93,9 +95,9 @@ bool under(const std::string& relative, const std::string& directory) { return r
 
 // Every file of the library and the plugins, by repository-relative path: the tests (and their
 // data) and the fuzz targets left out.
-std::vector<std::string> library_files(const std::filesystem::path& root) {
+std::vector<std::string> library_files(const std::filesystem::path& root, std::initializer_list<const char*> tops = {"parsetree", "plugins"}) {
   std::vector<std::string> out;
-  for (const auto* top : {"parsetree", "plugins"}) {
+  for (const auto* top : tops) {
     if (!std::filesystem::exists(root / top)) continue;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root / top)) {
       if (!entry.is_regular_file()) continue;
@@ -140,7 +142,7 @@ TEST(IocCheck, CommentsAreNotSearched) {
 
 TEST(IocCheck, TheLibraryNamesNoFileClockThreadOrEnvironment) {
   const std::filesystem::path root(PARSETREE_SOURCE_DIR);
-  const auto files = library_files(root);
+  const auto files = library_files(root, {"parsetree", "plugins", "bench"});
   const auto all = forbidden();
   std::size_t headers = 0;
   std::string report;

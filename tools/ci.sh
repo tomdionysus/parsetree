@@ -32,8 +32,8 @@ step=${1:-}
 configure() {
   dir="$1"
   shift
-  cmake -S "$top" -B "$out/$dir" -G Ninja -DPARSETREE_BUILD_TESTING=ON -DPARSETREE_WARNINGS_AS_ERRORS=ON "$@"
-  cmake --build "$out/$dir" -j "$jobs" --target parsetree_tests
+  cmake -S "$top" -B "$out/$dir" -G Ninja -DPARSETREE_BUILD_TESTING=ON -DPARSETREE_BUILD_BENCH=ON -DPARSETREE_WARNINGS_AS_ERRORS=ON "$@"
+  cmake --build "$out/$dir" -j "$jobs" --target parsetree_tests parsetree-bench
 }
 
 # The sources the check reads, by git's list. An empty one is a failure: in a tree without its .git
