@@ -86,3 +86,5 @@ Newest first.
   - The first cluster measurement, corvus-jupiter (Cortex-A76, g++ 14.2, one
     core, nice 19): JSON test data 4.8 MB, parse 102 MB/s, tree 99 MB/s,
     write 8.3 MB/s, every file round trips.
+  - The writer's choice cache (2c8900e): 58 of 58 tests, the conformance test
+    run, CI green on nine jobs. Laptop writer 18.5 -> 78-89 MB/s (five runs).

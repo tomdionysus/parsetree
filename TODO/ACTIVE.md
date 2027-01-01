@@ -64,13 +64,21 @@ shared core and RapidJSON's SAX moved 187 to 218 across two runs, so its
 ratios are good to about 15%; the two harnesses differ and that is unmeasured.
 A claim against the target needs at least five runs a side and the spread.
 
+The writer's timebox (decision 44), 2c8900e, CI green: a write keeps each chosen
+outcome by state, what lies ahead, the event and, when its search read it, the
+return stack's top frame. Laptop, Release, five runs: 18.5 -> 78-89 MB/s, still
+a quarter to a third of RapidJSON's writer (307). Not measured on the cluster
+(every core taken at the end of the timebox). The profile after it has no one
+cost on top (the loop, the output appends, the cache lookup, the skip), so the
+next gains are smaller. Known weakness: the cache is on the stack at about
+320 bytes a state (7 KB for JSON); a grammar of C99's size wants it in the
+workspace instead.
+
 Next, in order:
-1. The writer's speed (8 MB/s against 99 for the tree). It runs a search per
-   outcome per state and zeroes a `Seen` of one `Ahead` per state for each.
-   A compile-time table of (state, next event) to outcome, with the search
-   kept only where the return stack decides, would remove that.
-2. The measured choices of design section 10 (dispatch, trie layout,
-   scanning), which is where the parse's speed comes from.
+1. The other plugins (decision 44): C99, JavaScript, YAML. Speed work waits.
+2. Later, towards decision 42: the writer on the cluster, five runs a side; its
+   cache into the workspace; then design section 10 (dispatch, trie layout,
+   scanning), each general (decision 43) and kept only if measured to help.
 3. Before C99, measure the checks on a grammar of C99's size (decision 37).
    `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 
