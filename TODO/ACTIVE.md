@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 43.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 44.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -273,6 +273,10 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     keyed on a grammar's contents, no hand-written scanner supplied by a plugin.
     If a gap to a language-specific parser is the cost of being generic, it is
     reported as that. The maintainer's ruling.
+
+44. Speed work is timeboxed: half an hour on the writer now, then on to the
+    other plugins (C99, JavaScript, YAML); the rest of the tuning towards
+    decision 42 comes later. The maintainer's ruling, 2027-01-01.
 
 The header block, on every source file:
 
