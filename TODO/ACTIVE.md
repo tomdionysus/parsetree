@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 41.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 42.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -57,7 +57,7 @@ work: RapidJSON's DOM converts numbers and unescapes strings but drops layout;
 parsetree's tree keeps every byte. Its writer prints minified JSON, ours the
 exact source. The laptop's `build/` has no build type (unoptimised); Release
 is in `build/rel`. The earlier laptop figures (213 / 183 / 16) were from it.
-The target waits on the maintainer, who has these tables.
+The target is to match RapidJSON (decision 42).
 
 Next, in order:
 1. The writer's speed (8 MB/s against 99 for the tree). It runs a search per
@@ -70,7 +70,7 @@ Next, in order:
    `build/steps.sh` (scratch) finds the least step limit JSON builds at.
 
 Nobody waits on this session. The maintainer has yet to read the design (step 1
-goes on meanwhile) and sets the speed target from the reference tables. Argus
+goes on meanwhile) and has set the speed target (decision 42). Argus
 0.2.0-rc.1 is connected; two faults were reported to its session (brief's
 "tests: none" for indirect tests, a grep hit with no scope label).
 
@@ -251,6 +251,13 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     fetched into `build/fetched` as scratch and never linked. The target is then
     a share of them. Why: a bare rate means nothing without a comparison. The
     maintainer's choice, over a fixed rate now or a target set after tuning.
+
+42. The speed target (decision 14): parse, tree and writer each at least as fast
+    as RapidJSON's reader, document and writer, on the laptop and on
+    corvus-jupiter, with portable code first. Why: measured at 73 / 88 / 6% of it
+    on the laptop and about 50 / 62 / 5% on jupiter, and the planned work (the
+    writer's table, the section 10 choices) should reach it. The maintainer's
+    choice, over half of simdjson or setting it after the writer is fixed.
 
 The header block, on every source file:
 
