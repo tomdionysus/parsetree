@@ -140,11 +140,16 @@ const bool ok = parsetree::write<grammar>(tree, ws, out);   // out has append(co
   A leaf's text and the trivia come from the tree's source.
 - `write` returns false for a tree the grammar could not have given.
 
-**What is not there yet.** The tree can be read but not edited: there is no API
-to insert, remove or change nodes. The writer reads trivia from the source at
-the positions the tree records. What an edited tree should write has not been
-designed, so the writer is today a proof that the tree is lossless, not an
-editor.
+**What is not there yet.** The tree is the caller's, but the `Tree` type gives
+read-only access: `tree[i]` is a `const Node&`. To change a tree, copy it into a
+structure of your own, or build a new one with `TreeBuilder`, which has the
+sink's `open`, `leaf` and `close`, then `finish`. A node's text is an offset
+and a length into the tree's source, so text that was not in the input must be
+put into a buffer that becomes the source. The writer finds trivia by running
+the grammar's skips over the source, from the end of the previous leaf. For a
+tree that `parse_tree` built, that gives the input back exactly, and the tests
+check it. For a changed tree, what the writer produces is not designed or
+tested yet.
 
 ## The workspace and its limits
 
