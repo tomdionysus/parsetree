@@ -20,7 +20,16 @@ namespace {
 
 using namespace parsetree;
 
-enum class K : std::uint16_t { a, b, c, word, rest, len, missing, cut };
+enum class K : std::uint16_t { a, b, c, word, rest, len, missing, cut, stray };
+
+}  // namespace
+
+template <>
+struct parsetree::KindNames<K> {
+  static constexpr std::array<std::string_view, 9> names{"a", "b", "c", "word", "rest", "len", "missing", "cut", "stray"};
+};
+
+namespace {
 
 // Records every event as text, so a test states the events it expects.
 struct Recorder {
@@ -83,10 +92,12 @@ TEST(Match, AWalkThatRunsOutPartwayThroughAKeyIsNoMatch) {
 }
 
 // Until with an escape, span, take by a captured register, a skip rule, call and ret. Like every grammar,
-// it is one the writer can reverse: a count, or its absence, is a leaf.
+// it passes the checks: a count, or its absence, is a leaf, and a ")" with nothing open is a leaf of its
+// own, since only Inner, which is called after an open, closes.
 namespace kinds {
 inline constexpr SkipRule spaces = skip(bytes(" "), comment("/*", "*/"));
 struct Top;
+struct Inner;
 struct Str;
 struct Len;
 struct Colon;
@@ -94,27 +105,32 @@ struct Bytes;
 struct Word;
 struct Top : Match {
   static constexpr auto skip = spaces;
-  static constexpr auto rule = match(on("\"") >> go<Str>(), on("#") >> go<Len>(), on("(") >> open(K::c) >> call<Top, Top>(), on(")") >> close() >> ret(),
-                                     no_match >> go<Word>(), end >> stop());
+  static constexpr auto rule = match(on("\"") >> call<Str, Top>(), on("#") >> call<Len, Top>(), on("(") >> open(K::c) >> call<Inner, Top>(),
+                                     on(")") >> leaf(K::stray) >> go<Top>(), no_match >> call<Word, Top>(), end >> stop());
+};
+struct Inner : Match {
+  static constexpr auto skip = spaces;
+  static constexpr auto rule = match(on("\"") >> call<Str, Inner>(), on("#") >> call<Len, Inner>(), on("(") >> open(K::c) >> call<Inner, Inner>(),
+                                     on(")") >> close() >> ret(), no_match >> call<Word, Inner>(), end >> stop());
 };
 struct Str : Until {
   static constexpr int escape = '\\';
-  static constexpr auto rule = until(on("\"") >> leaf(K::a) >> go<Top>(), end >> leaf(K::rest) >> stop());
+  static constexpr auto rule = until(on("\"") >> leaf(K::a) >> ret(), end >> leaf(K::rest) >> stop());
 };
 struct Len : Span {
-  static constexpr auto rule = span(range('0', '9'), matched >> capture(reg(0)) >> leaf(K::len) >> go<Colon>(), no_match >> leaf(K::missing) >> go<Top>(),
-                                    end >> leaf(K::cut) >> stop());
+  static constexpr auto rule =
+      span(range('0', '9'), matched >> capture(reg(0)) >> leaf(K::len) >> go<Colon>(), no_match >> leaf(K::missing) >> ret(), end >> leaf(K::cut) >> stop());
 };
 struct Colon : Match {
-  static constexpr auto rule = match(on(":") >> go<Bytes>(), no_match >> leaf(K::missing) >> go<Top>(), end >> leaf(K::cut) >> stop());
+  static constexpr auto rule = match(on(":") >> go<Bytes>(), no_match >> leaf(K::missing) >> ret(), end >> leaf(K::cut) >> stop());
 };
 struct Bytes : Take {
-  static constexpr auto rule = take(reg(0), done >> leaf(K::b) >> go<Top>(), end >> leaf(K::rest) >> stop());
+  static constexpr auto rule = take(reg(0), done >> leaf(K::b) >> ret(), end >> leaf(K::rest) >> stop());
 };
 struct Word : Span {
-  static constexpr auto rule = span(~bytes(" ()\"#"), matched >> leaf(K::word) >> go<Top>(), no_match >> stop(), end >> stop());
+  static constexpr auto rule = span(~bytes(" ()\"#"), matched >> leaf(K::word) >> ret(), no_match >> stop(), end >> stop());
 };
-inline constexpr auto grammar = parsetree::grammar<K, Top, Str, Len, Colon, Bytes, Word>();
+inline constexpr auto grammar = parsetree::grammar<K, Top, Inner, Str, Len, Colon, Bytes, Word>();
 }  // namespace kinds
 
 std::string run(std::string_view input, Result* result = nullptr, Limits limits = {}) {

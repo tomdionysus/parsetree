@@ -31,6 +31,12 @@ namespace parsetree {
 // which stops the compiler at the call with the reason in view.
 void configuration_error(const char* reason);
 
+// A plugin's node kinds by name, one per enumerator in order: the plugin specialises this for its
+// enumeration, giving static constexpr std::array<std::string_view, N> names. The Kinds check reads it,
+// and so does anything that prints a tree.
+template <class Kind>
+struct KindNames;
+
 enum class StateKind : std::uint8_t { match, until, span, take };
 enum class MoveKind : std::uint8_t { go, call, ret, stop };
 enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length };
@@ -970,8 +976,7 @@ constexpr bool text_kept(const M& m, const StateEntry& st, std::uint32_t o) {
 }
 
 template <class M>
-constexpr void check_reversible(const M& m) {
-  const Flow<M> f = flow(m);
+constexpr void check_reversible(const M& m, const Flow<M>& f) {
   for (std::uint32_t s = 0; s < M::state_count; ++s) {
     if (f.in[s].impossible()) continue;
     const StateEntry& st = m.states[s];
@@ -991,6 +996,211 @@ constexpr void check_reversible(const M& m) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Reachability, progress and balance (the design, section 8). Each weighs only the outcomes a state can
+// take where it stands, as the reversibility check does.
+
+constexpr void state_not_reached(std::uint32_t state) {
+  if (state != none) configuration_error("a state the parse can never enter");
+}
+constexpr void no_progress(std::uint32_t state, std::uint32_t outcome) {
+  if (state != none || outcome != none) configuration_error("a cycle of transitions none of which need consume a byte");
+}
+constexpr void close_with_nothing_open(std::uint32_t state, std::uint32_t outcome) {
+  if (state != none || outcome != none) configuration_error("a close on a path where no node of the plugin's is open");
+}
+constexpr void kind_without_a_name(std::uint32_t state, std::uint32_t outcome) {
+  if (state != none || outcome != none) configuration_error("an open or leaf names a kind the plugin's name table does not have");
+}
+
+// Whether outcome o, possible with a ahead, may leave the cursor where the state found it.
+constexpr bool may_stay(const StateEntry& st, std::uint32_t o, const Ahead& a) {
+  switch (st.kind) {
+    case StateKind::match:
+      return o >= st.outcome_count - 2;
+    case StateKind::until:
+      return o == st.outcome_count - 1 && a.end;
+    case StateKind::span:
+      return o != 0 || st.min == 0;
+    case StateKind::take:
+      return o == 0 ? st.count_reg != none || st.count == 0 : a.end;
+  }
+  return true;
+}
+
+template <class M>
+constexpr void check_reached(const Flow<M>& f) {
+  for (std::uint32_t s = 0; s < M::state_count; ++s) {
+    if (f.in[s].impossible()) state_not_reached(s);
+  }
+}
+
+// No cycle of transitions that may consume nothing. A call's resume is on such a path only when the callee
+// may return without consuming; that is worked out first, so a cycle is never made of a call from one place
+// and a return to another.
+template <class M>
+constexpr void check_progress(const M& m, const Flow<M>& f) {
+  constexpr std::uint32_t N = M::state_count;
+  std::array<bool, N> idle{};  // the state may return, without consuming
+  std::array<std::uint64_t, (M::transition_count + 63) / 64> stays{};
+  for (std::uint32_t s = 0; s < N; ++s) {
+    const StateEntry& st = m.states[s];
+    const Ahead a = after_skip(m, st.skip, f.in[s]);
+    for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+      Ahead c{};
+      if (step(m, st, o, a, c) && may_stay(st, o, a)) stays[(st.outcomes + o) / 64] |= std::uint64_t{1} << ((st.outcomes + o) % 64);
+    }
+  }
+  auto stay = [&](std::uint32_t t) { return (stays[t / 64] >> (t % 64) & 1u) != 0; };
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (std::uint32_t s = 0; s < N; ++s) {
+      if (idle[s]) continue;
+      const StateEntry& st = m.states[s];
+      for (std::uint32_t o = 0; o < st.outcome_count && !idle[s]; ++o) {
+        const Transition& t = m.transitions[st.outcomes + o];
+        if (!stay(st.outcomes + o)) continue;
+        idle[s] = t.move == MoveKind::ret || (t.move == MoveKind::go && idle[t.target]) || (t.move == MoveKind::call && idle[t.target] && idle[t.resume]);
+        changed = changed || idle[s];
+      }
+    }
+  }
+  // A depth-first search over the edges that may stay; an edge back to a state on the search's path is a
+  // cycle. Edge 2o is an outcome's target, edge 2o+1 a call's resume.
+  struct Frame {
+    std::uint32_t state = 0;
+    std::uint32_t edge = 0;
+  };
+  std::array<std::uint8_t, N> colour{};  // 0 unseen, 1 on the path, 2 done
+  std::array<Frame, N> path{};
+  for (std::uint32_t root = 0; root < N; ++root) {
+    if (colour[root] != 0) continue;
+    std::uint32_t depth = 0;
+    path[depth++] = Frame{root, 0};
+    colour[root] = 1;
+    while (depth > 0) {
+      Frame& fr = path[depth - 1];
+      const StateEntry& st = m.states[fr.state];
+      if (fr.edge >= 2 * st.outcome_count) {
+        colour[fr.state] = 2;
+        --depth;
+        continue;
+      }
+      const std::uint32_t o = fr.edge / 2;
+      const bool resume = fr.edge % 2 == 1;
+      ++fr.edge;
+      const Transition& t = m.transitions[st.outcomes + o];
+      if (!stay(st.outcomes + o)) continue;
+      std::uint32_t next = none;
+      if (!resume && (t.move == MoveKind::go || t.move == MoveKind::call)) next = t.target;
+      if (resume && t.move == MoveKind::call && idle[t.target]) next = t.resume;
+      if (next == none) continue;
+      if (colour[next] == 1) no_progress(fr.state, o);
+      if (colour[next] != 0) continue;
+      colour[next] = 1;
+      path[depth++] = Frame{next, 0};
+    }
+  }
+}
+
+// No close where nothing the plugin opened is open. For each state, the lowest depth, against the depth it
+// was entered at, that a path from it reaches before its frame returns (low), and the lowest depth it returns
+// at (back); then the lowest depth each state is entered at from the start (at). A close that may take the
+// depth below zero is a fault; a cycle that closes more than it opens never settles, and is one too.
+template <class M>
+constexpr void check_balance(const M& m, const Flow<M>& f) {
+  constexpr std::uint32_t N = M::state_count;
+  constexpr std::int64_t never = std::int64_t{1} << 40;
+  constexpr std::uint32_t rounds = 4 * N + 16;
+  struct Effect {
+    std::int64_t lowest = 0;
+    std::int64_t net = 0;
+  };
+  auto effect = [&](const Transition& t) {
+    Effect e{};
+    for (std::uint32_t i = t.actions; i < t.actions + t.action_count; ++i) {
+      if (m.actions[i].kind == ActionKind::open) ++e.net;
+      if (m.actions[i].kind == ActionKind::close) e.lowest = std::min(e.lowest, --e.net);
+    }
+    return e;
+  };
+  auto possible = [&](std::uint32_t s, std::uint32_t o) {
+    Ahead c{};
+    return step(m, m.states[s], o, after_skip(m, m.states[s].skip, f.in[s]), c);
+  };
+  std::array<std::int64_t, N> low{};
+  std::array<std::int64_t, N> back{};
+  back.fill(never);
+  std::uint32_t unsettled = none;
+  for (std::uint32_t r = 0; r <= rounds; ++r) {
+    unsettled = none;
+    for (std::uint32_t s = 0; s < N; ++s) {
+      const StateEntry& st = m.states[s];
+      for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+        if (!possible(s, o)) continue;
+        const Transition& t = m.transitions[st.outcomes + o];
+        const Effect e = effect(t);
+        std::int64_t l = e.lowest;
+        std::int64_t b = never;
+        if (t.move == MoveKind::ret) b = e.net;
+        if (t.move == MoveKind::go) {
+          l = std::min(l, e.net + low[t.target]);
+          if (back[t.target] != never) b = e.net + back[t.target];
+        }
+        if (t.move == MoveKind::call) {
+          l = std::min(l, e.net + low[t.target]);
+          if (back[t.target] != never) {
+            l = std::min(l, e.net + back[t.target] + low[t.resume]);
+            if (back[t.resume] != never) b = e.net + back[t.target] + back[t.resume];
+          }
+        }
+        if (l < low[s]) low[s] = l, unsettled = s;
+        if (b < back[s]) back[s] = b, unsettled = s;
+      }
+    }
+    if (unsettled == none) break;
+  }
+  if (unsettled != none) close_with_nothing_open(unsettled, none);
+  std::array<std::int64_t, N> at{};
+  at.fill(never);
+  at[0] = 0;
+  for (std::uint32_t r = 0; r <= rounds; ++r) {
+    unsettled = none;
+    for (std::uint32_t s = 0; s < N; ++s) {
+      if (at[s] == never) continue;
+      const StateEntry& st = m.states[s];
+      for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+        if (!possible(s, o)) continue;
+        const Transition& t = m.transitions[st.outcomes + o];
+        const Effect e = effect(t);
+        if (at[s] + e.lowest < 0) close_with_nothing_open(s, o);
+        auto lower = [&](std::uint32_t to, std::int64_t d) {
+          if (d < at[to]) at[to] = d, unsettled = to;
+        };
+        if (t.move == MoveKind::go || t.move == MoveKind::call) lower(t.target, at[s] + e.net);
+        if (t.move == MoveKind::call && back[t.target] != never) lower(t.resume, at[s] + e.net + back[t.target]);
+      }
+    }
+    if (unsettled == none) break;
+  }
+  if (unsettled != none) close_with_nothing_open(unsettled, none);
+}
+
+// Every open and leaf names a kind in the plugin's name table.
+template <std::size_t K, class M>
+constexpr void check_kinds(const M& m) {
+  for (std::uint32_t s = 0; s < M::state_count; ++s) {
+    const StateEntry& st = m.states[s];
+    for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
+      const Transition& t = m.transitions[st.outcomes + o];
+      for (std::uint32_t i = t.actions; i < t.actions + t.action_count; ++i) {
+        const Action& a = m.actions[i];
+        if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf) && a.arg >= K) kind_without_a_name(s, o);
+      }
+    }
+  }
+}
+
 }  // namespace detail
 
 // The machine of a grammar. Kind is the plugin's node-kind enumeration; the first state is the entry.
@@ -998,6 +1208,9 @@ template <class Kind, class... States>
 consteval auto grammar() {
   static_assert(std::is_enum_v<Kind>, "a grammar's first argument is its node-kind enumeration");
   static_assert(sizeof...(States) > 0, "a grammar has at least one state");
+  static_assert(requires { KindNames<Kind>::names.size(); }, "a grammar's kinds have a name table: specialise parsetree::KindNames");
+  constexpr std::size_t kind_count = KindNames<Kind>::names.size();
+  static_assert(kind_count > 0 && kind_count < 0xFFFFu, "a name table holds 1 to 0xFFFE kinds");
   using M =
       Machine<sizeof...(States), (detail::outcomes_of<States>() + ...), (detail::RuleTraits<detail::RuleOf<States>>::actions + ... + 0),
               (detail::chars_of<States>() + ... + 0), (detail::trie_of<States>() + ... + 0), (detail::RuleTraits<detail::RuleOf<States>>::keys + ... + 0)>;
@@ -1005,7 +1218,12 @@ consteval auto grammar() {
   detail::Cursor at{};
   std::uint32_t index = 0;
   ((detail::add_state<States, States...>(m, at, index), ++index), ...);
-  detail::check_reversible(m);
+  detail::check_kinds<kind_count>(m);
+  const detail::Flow<M> f = detail::flow(m);
+  detail::check_reached(f);
+  detail::check_progress(m, f);
+  detail::check_balance(m, f);
+  detail::check_reversible(m, f);
   return m;
 }
 

@@ -39,6 +39,16 @@ enum class Kind : std::uint16_t {
   unterminated,
 };
 
+}  // namespace parsetree::plugins::json
+
+template <>
+struct parsetree::KindNames<parsetree::plugins::json::Kind> {
+  static constexpr std::array<std::string_view, 16> names{"object", "array", "member", "key",     "string",        "number",    "true",     "false",
+                                                          "null",   "error", "junk",   "missing", "missing_colon", "truncated", "unclosed", "unterminated"};
+};
+
+namespace parsetree::plugins::json {
+
 namespace states {
 
 inline constexpr SkipRule whitespace = parsetree::skip(bytes(" \t\n\r"));

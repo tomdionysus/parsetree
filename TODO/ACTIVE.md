@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 37.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 38.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -17,9 +17,14 @@ check share the "ahead" analysis in `grammar.h` detail (`after_skip`, `step`,
 Nobody waits on this session. The maintainer has yet to read the design (step 1
 goes on meanwhile) and will set the speed target once JSON is measured.
 
-Next, in order: (3) the other compile-time checks
-(reachability, progress, balance, handles, kinds) and compile-fail tests;
-(4) the reversibility check made cheaper (each state's first events once,
+Also committed: the reachability, progress, balance and kinds
+checks, and a compile-fail source per fault (`parsetree/test/compile_fail/`, run
+at configure; each planted fix was seen to fail the configure). The engine test
+grammar `kinds` gained an `Inner` state and a `stray` kind to pass balance. The
+JSON checks together stay under 250,000 constexpr steps. Handles waits for node
+types.
+
+Next, in order: (4) the reversibility check made cheaper (each state's first events once,
 not once per pair of outcomes), before C99, not the step limit raised (decision
 37); (5) JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers
 and strings, measurement on the cluster, and the speed target with the
@@ -169,6 +174,13 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     someone else's project is the worst place to learn it. Taken by the session,
     not the maintainer: open to reversal. The JSON check measures 100,000 to
     250,000 steps of Clang's default 1,048,576.
+
+38. A plugin gives its kinds' names by specialising `parsetree::KindNames<Kind>`
+    with `static constexpr std::array<std::string_view, N> names`. The Kinds
+    check and anything that prints a tree read it; a grammar with no table does
+    not build. Why: C++ cannot see an enumeration's size, the design already
+    asked for a name table, and the dump demo needs one. The maintainer's choice,
+    over a sentinel enumerator or no check.
 
 The header block, on every source file:
 
