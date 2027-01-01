@@ -25,7 +25,8 @@ namespace {
 using namespace parsetree;
 namespace json = parsetree::plugins::json;
 
-constexpr std::array<const char*, 13> names = {"obj", "arr", "mem", "key", "str", "num", "true", "false", "null", "err", "miss", "trunc", "unterm"};
+constexpr std::array<const char*, 16> names = {"obj",  "arr", "mem",  "key",  "str",    "num",   "true",     "false",
+                                               "null", "err", "junk", "miss", "mcolon", "trunc", "unclosed", "unterm"};
 
 void render(const Tree& tree, std::uint32_t n, std::string& out) {
   const Node& node = tree[n];
@@ -94,7 +95,7 @@ TEST(Json, AWordWithAKeyAsItsPrefixIsAnError) {
   EXPECT_EQ(parse("[nulls]"), "(arr err'nulls')");
 }
 
-TEST(Json, BytesAfterTheValueAreErrors) { EXPECT_EQ(parse("1 2 ]"), "num'1' err'2' err']'"); }
+TEST(Json, BytesAfterTheValueAreJunk) { EXPECT_EQ(parse("1 2 ]"), "num'1' junk'2' junk']'"); }
 
 TEST(Json, AMissingValueIsAnEmptyMissingLeaf) {
   EXPECT_EQ(parse("[1,,2]"), "(arr num'1' miss'' num'2')");
@@ -102,26 +103,26 @@ TEST(Json, AMissingValueIsAnEmptyMissingLeaf) {
 }
 
 TEST(Json, AMissingColonOrKeyIsAnEmptyMissingLeaf) {
-  EXPECT_EQ(parse("{\"a\" 1}"), "(obj (mem key'a' miss'' num'1'))");
-  EXPECT_EQ(parse("{:1}"), "(obj (mem miss'' num'1'))");
+  EXPECT_EQ(parse("{\"a\" 1}"), "(obj (mem key'a' mcolon'' num'1'))");
+  EXPECT_EQ(parse("{:1}"), "(obj (err miss'' num'1'))");
 }
 
-TEST(Json, ABadKeyIsAnErrorInItsMember) { EXPECT_EQ(parse("{a:1}"), "(obj (mem err'a' num'1'))"); }
+TEST(Json, AMemberWithABadKeyIsAnErrorNode) { EXPECT_EQ(parse("{a:1}"), "(obj (err err'a' num'1'))"); }
 
-TEST(Json, JunkBetweenElementsIsAnError) {
-  EXPECT_EQ(parse("[1 2]"), "(arr num'1' err'2')");
-  EXPECT_EQ(parse("[1}]"), "(arr num'1' err'}')");
-  EXPECT_EQ(parse("{\"a\":1 ]}"), "(obj (mem key'a' num'1') err']')");
+TEST(Json, BytesBetweenElementsAreJunk) {
+  EXPECT_EQ(parse("[1 2]"), "(arr num'1' junk'2')");
+  EXPECT_EQ(parse("[1}]"), "(arr num'1' junk'}')");
+  EXPECT_EQ(parse("{\"a\":1 ]}"), "(obj (mem key'a' num'1') junk']')");
 }
 
 TEST(Json, TheEndOfInputIsTruncated) {
   EXPECT_EQ(parse(""), "trunc''");
-  EXPECT_EQ(parse("[1"), "(arr num'1' trunc'')");
-  EXPECT_EQ(parse("[1,"), "(arr num'1' trunc'' trunc'')");
-  EXPECT_EQ(parse("{\"a\""), "(obj (mem key'a') trunc'')");
-  EXPECT_EQ(parse("{\"a\":"), "(obj (mem key'a' trunc'') trunc'')");
+  EXPECT_EQ(parse("[1"), "(arr num'1' unclosed'')");
+  EXPECT_EQ(parse("[1,"), "(arr num'1' trunc'' unclosed'')");
+  EXPECT_EQ(parse("{\"a\""), "(obj (mem key'a') unclosed'')");
+  EXPECT_EQ(parse("{\"a\":"), "(obj (mem key'a' trunc'') unclosed'')");
   EXPECT_EQ(parse("\"abc"), "unterm'abc'");
-  EXPECT_EQ(parse("{\"ab"), "(obj (mem unterm'ab') trunc'')");
+  EXPECT_EQ(parse("{\"ab"), "(obj (mem unterm'ab') unclosed'')");
   EXPECT_EQ(parse("tru"), "err'tru'");
 }
 
@@ -147,6 +148,43 @@ struct TilingAudit {
   void trivia(std::uint32_t b, std::uint32_t e) { token(b, e); }
 };
 
+// The design, section 7: the tree and the source's trivia give the input back, byte for byte.
+std::string round_trip(std::string_view input) {
+  Workspace ws;
+  Tree tree;
+  parse_tree<json::grammar>(input, ws, tree);
+  std::string out;
+  EXPECT_TRUE(parsetree::write<json::grammar>(tree, ws, out)) << input;
+  return out;
+}
+
+// The writer reads the tree's events and its leaves' text: literal tokens come from the grammar, so a
+// tree built by hand over a source with no literals in it writes them.
+TEST(JsonWriter, LiteralsComeFromTheGrammarNotTheSource) {
+  Tree tree;
+  const std::string_view source = "1x";
+  TreeBuilder b(tree, source, 100);
+  b.open(static_cast<std::uint16_t>(json::Kind::array), 0);
+  b.leaf(static_cast<std::uint16_t>(json::Kind::number), 0, 1);
+  b.leaf(static_cast<std::uint16_t>(json::Kind::string), 1, 2);
+  b.close(2);
+  b.finish(2);
+  Workspace ws;
+  std::string out;
+  EXPECT_TRUE(parsetree::write<json::grammar>(tree, ws, out));
+  EXPECT_EQ(out, "[1,\"x\"]");
+}
+
+TEST(JsonWriter, ATreeTheGrammarCannotYieldIsRefused) {
+  Tree tree;
+  TreeBuilder b(tree, "a", 100);
+  b.leaf(static_cast<std::uint16_t>(json::Kind::key), 0, 1);
+  b.finish(1);
+  Workspace ws;
+  std::string out;
+  EXPECT_FALSE(parsetree::write<json::grammar>(tree, ws, out));
+}
+
 bool tiles(std::string_view input) {
   Workspace ws;
   TilingAudit audit;
@@ -155,20 +193,51 @@ bool tiles(std::string_view input) {
   return audit.ok && audit.at == input.size() && res.position == input.size();
 }
 
-TEST(Json, EveryInputTiles) {
-  for (const char* input :
-       {"",    "[",   "{",          "{\"",  "{\"a\"", "{\"a\":", "[1,",           "]", "}",     ":",          ",", "{]", "[}", "\"\\", "tru",
-        "{{{", "[[[", "{\"a\":1,}", "[1,]", "  \t\n", "1 2 3",   "{\"a\" \"b\"}", "-", "nul l", "[\"a\" : 1]"}) {
+TEST(Json, EveryInputTilesAndRoundTrips) {
+  for (const char* input : {"",
+                            "[",
+                            "{",
+                            "{\"",
+                            "{\"a\"",
+                            "{\"a\":",
+                            "[1,",
+                            "]",
+                            "}",
+                            ":",
+                            ",",
+                            "{]",
+                            "[}",
+                            "\"\\",
+                            "tru",
+                            "{{{",
+                            "[[[",
+                            "{\"a\":1,}",
+                            "[1,]",
+                            "{\"a\":1}",
+                            "[true,false,null,\"x\\\"\",-1.5e3]",
+                            "{a:1}",
+                            "{:1}",
+                            "{\"a\" 1}",
+                            "[1 2]",
+                            "[1}]",
+                            "  \t\n",
+                            "1 2 3",
+                            "{\"a\" \"b\"}",
+                            "-",
+                            "nul l",
+                            "[\"a\" : 1]"}) {
     EXPECT_TRUE(tiles(input)) << input;
+    EXPECT_EQ(round_trip(input), input);
   }
 }
 
-TEST(Json, TheTestDataTiles) {
+TEST(Json, TheTestDataTilesAndRoundTrips) {
   for (const char* name : {"dagda-library_tiny_fanout.json", "miach-sta-paths-i2s.json"}) {
     std::ifstream file(std::string(PARSETREE_SOURCE_DIR) + "/parsetree/test/data/json/" + name, std::ios::binary);
     ASSERT_TRUE(file) << name;
     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     EXPECT_TRUE(tiles(text)) << name;
+    EXPECT_EQ(round_trip(text), text) << name;
     Workspace ws;
     Tree tree;
     parse_tree<json::grammar>(text, ws, tree);

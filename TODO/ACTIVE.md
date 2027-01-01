@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 35.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 36.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -17,12 +17,19 @@ JSON plugin `plugins/include/parsetree/plugins/json.h` in the INTERFACE target
 `parsetree_plugins` (installed and exported); tests `engine_test.cpp`,
 `tree_test.cpp`, `json_test.cpp` (expected trees, the error kinds, a tiling
 audit sink over edge inputs and the two JSON data files, which parse with no
-error node). Gate: `./build/parsetree_tests` 41 of 41, warnings as errors,
-AppleClang 17 and GCC 14 (syntax, on corvus-saturn); `tools/ci.sh check` and
-`package` clean. CI green on 0a759d2 (nine jobs).
+error node). Also committed: `writer.h` (`write<G>(tree, workspace, out)`, decision 36,
+included by `parsetree.h`), and JSON made LL(1) for it: a member whose key is
+not a string is an interior `error` node, and three kinds keep apart trees that
+were alike: `missing_colon` (from `missing`), `unclosed` (a container cut off by
+the end, from `truncated`) and `junk` (bytes between elements or after the
+value, from `error`). Round trips hold over the edge inputs and both JSON data
+files; a hand-built tree writes its literals from the grammar; a tree the
+grammar cannot yield is refused. Gate: `./build/parsetree_tests` 43 of 43,
+warnings as errors, AppleClang 17; `tools/ci.sh check` and `package` clean.
+GCC 14 is left to CI this time (corvus-saturn was full).
 
-Next, in order: (3) the writer and round trip, and with them the
-reversibility check (LL(1) over tree events); (4) the other compile-time checks
+Next, in order: (3) the reversibility check of decision 36 at compile time,
+and a writer test with an edited leaf once the tree has edits; (4) the other compile-time checks
 (reachability, progress, balance, handles, kinds) and compile-fail tests;
 (5) JSONTestSuite into `build/fetched/`, the pattern state for JSON numbers
 and strings, measurement on the cluster, and the speed target with the
@@ -52,16 +59,14 @@ engine passes):
   leaves and before the first close. `open` is at the token's start; `close` at
   the cursor after the state. `ret` with an
   empty return stack stops.
-- Reversibility, as it will be checked: LL(1) over tree events (open of a kind,
-  leaf of a kind, close, end of stream), following calls with the return stack
-  at run time. The JSON plugin's error kinds keep those sets apart: `error` (a
-  leaf of bytes that do not fit; a bad key is an error leaf in its member),
-  `missing` (an empty leaf for an absent key, colon or value), `truncated` (an
-  empty leaf where the end of input cut off a value, element or member; a
-  container cut off gets one after its last child, so `[1` and `[1,` differ),
-  `unterminated` (a string or key cut off by the end). A match that runs out of
-  input partway through a key consumed nothing: JSON sends that to the number
-  and junk states, so `tru` is an error leaf.
+- Reversibility: decision 36. The JSON plugin's recovery kinds: `error` (a leaf
+  of a bad value or key, or an interior node for a member whose key is not a
+  string), `junk` (between elements, or after the value), `missing` (an empty
+  leaf for an absent key or value), `missing_colon`, `truncated` (an empty leaf
+  for a value or member cut off by the end), `unclosed` (an empty leaf closing
+  a container cut off by the end), `unterminated` (a string or key cut off by
+  the end). A match that runs out of input partway through a key consumed
+  nothing: JSON sends that to the numberand junk states, so `tru` is an error leaf.
 
 Next, in order:
 
@@ -188,6 +193,16 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
 35. Step 1 starts before the maintainer has read the design, and each passing
     commit is pushed to `develop` so the hosted CI checks it. What the maintainer
     later changes in the design is reworked. (The maintainer, 2027-01-01.)
+
+36. The reversibility rule (design, section 7, left to be fixed on JSON): a
+    grammar is LL(1) over tree events (open of a kind, leaf of a kind, close,
+    end of stream). The writer takes, at each state, the first outcome whose
+    path begins with the tree's next event, following calls and, for ret, the
+    return stack; `no_match` only when no other outcome's path fits. A consuming
+    state that is not a fixed key must yield a leaf. Why: it is the least the
+    writer needs to choose from the tree alone, it is checkable at compile time,
+    and checking JSON against it found four real ambiguities (below). LL(k) was
+    not taken: it makes the writer search, and the check harder.
 
 The header block, on every source file:
 

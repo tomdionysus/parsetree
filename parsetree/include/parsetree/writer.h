@@ -1,0 +1,237 @@
+//
+// Parsetree - Structured Text to Trees and Back
+//
+// Copyright (C) 2027 Tom Cully <mail@tomcully.com>
+// Licensed under the MIT License - see LICENSE
+//
+
+#pragma once
+
+// The design, section 7: the writer runs the grammar's machine with the input replaced by the tree. A
+// match writes the key it took, from the configuration; the other kinds write their leaf's text; a skip
+// rule is re-run over the source at the writer's own source cursor, and what it finds is copied. Nothing
+// else is read from the source: a node's extent is never copied.
+//
+// Each state's outcome is chosen by the reversibility rule: the outcome whose path begins with the tree's
+// next event (an open or a leaf of a kind, a close, or the end), following calls and, for ret, the return
+// stack; the outcome no_match only when no other outcome's path fits.
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+#include <type_traits>
+
+#include "parsetree/core.h"
+#include "parsetree/grammar.h"
+#include "parsetree/limits.h"
+#include "parsetree/tree.h"
+
+namespace parsetree {
+
+template <const auto& G>
+class Writer {
+  using M = std::remove_cvref_t<decltype(G)>;
+  static constexpr std::uint32_t N = M::state_count;
+
+  enum class Type : std::uint8_t { open, leaf, close, end };
+  struct Event {
+    Type type;
+    std::uint16_t kind;
+    std::uint32_t node;
+  };
+
+  // The tree's events in order: the next node to enter, and the node that is open.
+  struct Events {
+    const Tree& tree;
+    std::uint32_t next;
+    std::uint32_t parent;
+
+    Event peek() const {
+      if (next != none) return Event{tree.is_leaf(next) ? Type::leaf : Type::open, tree[next].kind, next};
+      if (parent != tree.root()) return Event{Type::close, 0, parent};
+      return Event{Type::end, 0, none};
+    }
+    void advance() {
+      const Event e = peek();
+      if (e.type == Type::leaf) {
+        next = tree[next].next_sibling;
+      } else if (e.type == Type::open) {
+        parent = next;
+        next = tree[next].first_child;
+      } else if (e.type == Type::close) {
+        next = tree[parent].next_sibling;
+        parent = tree[parent].parent;
+      }
+    }
+  };
+
+  // The return stack as a query sees it: the writer's own, with the calls the query has followed on top.
+  struct Frame {
+    std::uint32_t state;
+    const Frame* below;
+  };
+  struct Stack {
+    const std::uint32_t* base;
+    std::uint32_t depth;
+    const Frame* pushed;
+  };
+  using Visited = std::array<bool, N>;
+
+ public:
+  // Writes the tree to out, which has append(const char*, std::size_t). The source is the one the tree
+  // was parsed from, read for trivia only. Returns false when the tree is not one this grammar yields.
+  template <class Out>
+  static bool write(const Tree& tree, Workspace& workspace, Out& out) {
+    const std::string_view src = tree.source();
+    std::uint32_t* returns = workspace.returns();
+    const std::uint32_t depth_limit = workspace.limits().return_depth;
+    std::uint32_t depth = 0;
+    Events events{tree, tree[tree.root()].first_child, tree.root()};
+    std::uint32_t scur = 0;
+    std::uint32_t idle = 0;
+    std::uint32_t s = 0;
+
+    while (s < N) {
+      const StateEntry& st = G.states[s];
+      if (st.skip.any) {
+        const std::uint32_t q = skip(st.skip, src, scur);
+        out.append(src.data() + scur, q - scur);
+        scur = q;
+      }
+
+      const Event e = events.peek();
+      const std::uint32_t fallback = no_match_of(st);
+      std::uint32_t o = none;
+      for (std::uint32_t i = 0; i < st.outcome_count && o == none; ++i) {
+        Visited visited{};
+        if (i != fallback && begins(st.outcomes + i, e, Stack{returns, depth, nullptr}, visited)) o = i;
+      }
+      if (o == none) o = fallback;
+      if (o == none) return false;
+
+      const Transition& t = G.transitions[st.outcomes + o];
+      const bool key = o < st.outcome_count - fixed(st.kind);
+      // A match's key is the leaf's text when it makes a leaf, and a literal otherwise.
+      if (st.kind == StateKind::match && key && !t.leaf) {
+        const std::string_view k = first_key(st, o);
+        out.append(k.data(), k.size());
+        scur += static_cast<std::uint32_t>(k.size());
+      } else if (st.kind != StateKind::match && !t.leaf && consumes(st, o)) {
+        // A consuming state with no leaf left no trace of its text.
+        return false;
+      }
+
+      bool moved = false;
+      for (std::uint32_t a = t.actions; a < t.actions + t.action_count; ++a) {
+        const Action& act = G.actions[a];
+        if (act.kind != ActionKind::open && act.kind != ActionKind::leaf && act.kind != ActionKind::close) continue;
+        const Event next = events.peek();
+        if (!fits(act, next)) return false;
+        if (act.kind == ActionKind::leaf) {
+          const std::string_view text = tree.text(next.node);
+          out.append(text.data(), text.size());
+          scur = tree[next.node].offset + tree[next.node].length;
+        }
+        events.advance();
+        moved = true;
+      }
+      if (st.kind == StateKind::until && key) {
+        const std::string_view k = first_key(st, o);
+        out.append(k.data(), k.size());
+        scur += static_cast<std::uint32_t>(k.size());
+      }
+      // A loop of states that consume no event is a tree the grammar does not yield.
+      idle = moved ? 0 : idle + 1;
+      if (idle > N) return false;
+
+      if (t.move == MoveKind::go) {
+        s = t.target;
+      } else if (t.move == MoveKind::call) {
+        if (depth == depth_limit) return false;
+        returns[depth++] = t.resume;
+        s = t.target;
+      } else if (t.move == MoveKind::ret) {
+        s = depth == 0 ? N : returns[--depth];
+      } else {
+        s = N;
+      }
+    }
+    return events.peek().type == Type::end;
+  }
+
+ private:
+  static constexpr std::uint32_t fixed(StateKind k) { return k == StateKind::until ? 1 : 2 + (k == StateKind::span ? 1 : 0); }
+
+  static constexpr std::uint32_t no_match_of(const StateEntry& st) {
+    return st.kind == StateKind::match || st.kind == StateKind::span ? st.outcome_count - 2 : none;
+  }
+
+  // Whether the outcome's token is text the tree must hold: until and take always, span when it matched.
+  static constexpr bool consumes(const StateEntry& st, std::uint32_t o) { return st.kind != StateKind::span || o == 0; }
+
+  static std::string_view first_key(const StateEntry& st, std::uint32_t o) {
+    for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
+      if (G.keys[k].outcome == o) return G.key(k);
+    }
+    return {};
+  }
+
+  static bool fits(const Action& a, const Event& e) {
+    if (a.kind == ActionKind::close) return e.type == Type::close;
+    const Type want = a.kind == ActionKind::open ? Type::open : Type::leaf;
+    return e.type == want && e.kind == static_cast<std::uint16_t>(a.arg);
+  }
+
+  // Whether the path through transition t begins with event e.
+  static bool begins(std::uint32_t t, const Event& e, Stack rs, Visited& visited) {
+    const Transition& tr = G.transitions[t];
+    for (std::uint32_t a = tr.actions; a < tr.actions + tr.action_count; ++a) {
+      const Action& act = G.actions[a];
+      if (act.kind == ActionKind::open || act.kind == ActionKind::leaf || act.kind == ActionKind::close) return fits(act, e);
+    }
+    if (tr.move == MoveKind::go) return state_begins(tr.target, e, rs, visited);
+    if (tr.move == MoveKind::call) {
+      const Frame f{tr.resume, rs.pushed};
+      return state_begins(tr.target, e, Stack{rs.base, rs.depth, &f}, visited);
+    }
+    if (tr.move == MoveKind::ret) {
+      if (rs.pushed != nullptr) return state_begins(rs.pushed->state, e, Stack{rs.base, rs.depth, rs.pushed->below}, visited);
+      if (rs.depth > 0) return state_begins(rs.base[rs.depth - 1], e, Stack{rs.base, rs.depth - 1, nullptr}, visited);
+    }
+    return e.type == Type::end;
+  }
+
+  static bool state_begins(std::uint32_t s, const Event& e, Stack rs, Visited& visited) {
+    if (visited[s]) return false;
+    visited[s] = true;
+    const StateEntry& st = G.states[s];
+    for (std::uint32_t i = 0; i < st.outcome_count; ++i) {
+      if (begins(st.outcomes + i, e, rs, visited)) return true;
+    }
+    return false;
+  }
+
+  static std::uint32_t skip(const SkipEntry& k, std::string_view src, std::uint32_t at) {
+    const auto size = static_cast<std::uint32_t>(src.size());
+    for (;;) {
+      while (at < size && k.space.has(static_cast<unsigned char>(src[at]))) ++at;
+      bool again = false;
+      for (std::uint32_t i = 0; i < k.comments && !again; ++i) {
+        const std::string_view open = G.text(k.open[i], k.open_length[i]);
+        if (src.substr(at, open.size()) != open) continue;
+        const std::size_t close = src.find(G.text(k.close[i], k.close_length[i]), at + open.size());
+        at = close == std::string_view::npos ? size : static_cast<std::uint32_t>(close + k.close_length[i]);
+        again = true;
+      }
+      if (!again) return at;
+    }
+  }
+};
+
+// Writes tree, which grammar G yielded, back to text.
+template <const auto& G, class Out>
+bool write(const Tree& tree, Workspace& workspace, Out& out) {
+  return Writer<G>::write(tree, workspace, out);
+}
+
+}  // namespace parsetree

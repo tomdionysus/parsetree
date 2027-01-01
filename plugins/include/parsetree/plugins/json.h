@@ -31,8 +31,11 @@ enum class Kind : std::uint16_t {
   literal_false,
   literal_null,
   error,
+  junk,
   missing,
+  missing_colon,
   truncated,
+  unclosed,
   unterminated,
 };
 
@@ -72,7 +75,7 @@ struct After : Match {
   static constexpr auto rule = match(no_match >> go<Trailing>(), end >> stop());
 };
 struct Trailing : Span {
-  static constexpr auto rule = span(~bytes(" \t\n\r"), matched >> leaf(Kind::error) >> go<After>(), no_match >> stop(), end >> stop());
+  static constexpr auto rule = span(~bytes(" \t\n\r"), matched >> leaf(Kind::junk) >> go<After>(), no_match >> stop(), end >> stop());
 };
 
 // A match that runs out of input partway through a key has consumed nothing: the number and junk states
@@ -100,42 +103,42 @@ struct String : Until {
 
 struct ArrayFirst : Match {
   static constexpr auto skip = whitespace;
-  static constexpr auto rule = match(on("]") >> close() >> ret(), no_match >> call<Value, ArrayNext>(), end >> leaf(Kind::truncated) >> close() >> ret());
+  static constexpr auto rule = match(on("]") >> close() >> ret(), no_match >> call<Value, ArrayNext>(), end >> leaf(Kind::unclosed) >> close() >> ret());
 };
 struct ArrayNext : Match {
   static constexpr auto skip = whitespace;
   static constexpr auto rule =
-      match(on(",") >> call<Value, ArrayNext>(), on("]") >> close() >> ret(), no_match >> go<ArrayJunk>(), end >> leaf(Kind::truncated) >> close() >> ret());
+      match(on(",") >> call<Value, ArrayNext>(), on("]") >> close() >> ret(), no_match >> go<ArrayJunk>(), end >> leaf(Kind::unclosed) >> close() >> ret());
 };
 // Bytes an array cannot hold here, up to the next separator; whatever follows the separator is parsed.
 struct ArrayJunk : Span {
-  static constexpr auto rule = span(~bytes(" \t\n\r,]"), matched >> leaf(Kind::error) >> go<ArrayNext>(), no_match >> go<ArrayNext>(), end >> go<ArrayNext>());
+  static constexpr auto rule = span(~bytes(" \t\n\r,]"), matched >> leaf(Kind::junk) >> go<ArrayNext>(), no_match >> go<ArrayNext>(), end >> go<ArrayNext>());
 };
 
 struct ObjectFirst : Match {
   static constexpr auto skip = whitespace;
-  static constexpr auto rule = match(on("}") >> close() >> ret(), no_match >> call<Member, ObjectNext>(), end >> leaf(Kind::truncated) >> close() >> ret());
+  static constexpr auto rule = match(on("}") >> close() >> ret(), no_match >> call<Member, ObjectNext>(), end >> leaf(Kind::unclosed) >> close() >> ret());
 };
 struct ObjectNext : Match {
   static constexpr auto skip = whitespace;
   static constexpr auto rule =
-      match(on(",") >> call<Member, ObjectNext>(), on("}") >> close() >> ret(), no_match >> go<ObjectJunk>(), end >> leaf(Kind::truncated) >> close() >> ret());
+      match(on(",") >> call<Member, ObjectNext>(), on("}") >> close() >> ret(), no_match >> go<ObjectJunk>(), end >> leaf(Kind::unclosed) >> close() >> ret());
 };
 // Bytes an object cannot hold here, up to the next separator.
 struct ObjectJunk : Span {
   static constexpr auto rule =
-      span(~bytes(" \t\n\r,}"), matched >> leaf(Kind::error) >> go<ObjectNext>(), no_match >> go<ObjectNext>(), end >> go<ObjectNext>());
+      span(~bytes(" \t\n\r,}"), matched >> leaf(Kind::junk) >> go<ObjectNext>(), no_match >> go<ObjectNext>(), end >> go<ObjectNext>());
 };
 
 // A member is a key, a colon and a value, each of which may be missing.
 struct Member : Match {
   static constexpr auto skip = whitespace;
   static constexpr auto rule =
-      match(on("\"") >> open(Kind::member) >> go<KeyString>(), no_match >> open(Kind::member) >> go<KeyJunk>(), end >> leaf(Kind::truncated) >> ret());
+      match(on("\"") >> open(Kind::member) >> go<KeyString>(), no_match >> open(Kind::error) >> go<KeyJunk>(), end >> leaf(Kind::truncated) >> ret());
 };
 struct KeyJunk : Span {
   static constexpr auto rule = span(~stops, matched >> leaf(Kind::error) >> go<Colon>(), no_match >> leaf(Kind::missing) >> go<Colon>(),
-                                    end >> leaf(Kind::truncated) >> close() >> ret());
+                                    end >> leaf(Kind::unclosed) >> close() >> ret());
 };
 struct KeyString : Until {
   static constexpr int escape = '\\';
@@ -143,7 +146,8 @@ struct KeyString : Until {
 };
 struct Colon : Match {
   static constexpr auto skip = whitespace;
-  static constexpr auto rule = match(on(":") >> call<Value, MemberEnd>(), no_match >> leaf(Kind::missing) >> call<Value, MemberEnd>(), end >> close() >> ret());
+  static constexpr auto rule =
+      match(on(":") >> call<Value, MemberEnd>(), no_match >> leaf(Kind::missing_colon) >> call<Value, MemberEnd>(), end >> close() >> ret());
 };
 struct MemberEnd : Match {
   static constexpr auto rule = match(no_match >> close() >> ret(), end >> close() >> ret());

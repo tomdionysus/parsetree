@@ -16,6 +16,7 @@
 #include "parsetree/limits.h"
 #include "parsetree/tree.h"
 #include "parsetree/version.h"
+#include "parsetree/writer.h"
 
 namespace parsetree {
 
