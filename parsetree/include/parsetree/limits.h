@@ -11,6 +11,7 @@
 // is a value that says whether it completed or which limit stopped it, and where; the engine allocates
 // nothing of its own, and its stacks live in a workspace the caller constructs and may reuse.
 
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -53,9 +54,18 @@ class Workspace {
   const Limits& limits() const { return _limits; }
   std::uint32_t* returns() { return _returns.data(); }
 
+  // The saved frame registers, per_frame of them at each depth the return-stack limit allows. The store
+  // grows the first time a grammar with frame registers uses the workspace, and is kept.
+  std::uint64_t* frames(std::uint32_t per_frame) {
+    const std::size_t n = std::size_t{_limits.return_depth} * per_frame;
+    if (_frames.size() < n) _frames.resize(n);
+    return _frames.data();
+  }
+
  private:
   Limits _limits;
   std::vector<std::uint32_t> _returns;
+  std::vector<std::uint64_t> _frames;
 };
 
 }  // namespace parsetree

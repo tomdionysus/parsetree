@@ -2,86 +2,23 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 47.
+2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 48.
 
-**In progress: step 1**, the engine, the tree, the writer and JSON, on the
-maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
-
-Committed and pushed (detail and gates in `TODO/COMPLETED.md`): the engine,
-tree, grammar builder, plugin and consumer headers, the JSON plugin, the writer,
-and the compile-time checks: totality, reachability, progress, balance, kinds
-and reversibility (973e142, CI green). They share the "ahead" analysis in
-`grammar.h` detail (`after_skip`, `step`, `flow`, `first_events`); a fault stops
-the build with a note such as `writer_cannot_tell_apart(17, 0, 1)`. Each fault
-has a source under `parsetree/test/compile_fail/`, run at configure. Handles
-waits for node types. Plugins name their kinds with `KindNames` (decision 38).
-
-Also committed: **the pattern state** (design section 5), in `pattern.h`:
-- combinators, and a position-automaton DFA over byte classes, built in its
-  own constant evaluation;
-- a match cut off by the end of input is `end`, with the rest of the input
-  as its token;
-- JSON numbers are RFC 8259's pattern, and JSON's `Document` is a `take(0u)`;
-- decision 39 (outcomes that are one choice).
-
-Also committed: **JSON strings by RFC 8259** (decision 40), and **the
-conformance test** (4553918, 2964d77, CI green, with the suite run in all six
-test jobs). `tools/ci.sh fetch` clones JSONTestSuite at 1ef36fa into
-`build/fetched/`, and the test steps fetch first. All 318 files give what the
-suite requires, and each that completes round trips. The checks cost 294,912
-steps on JSON.
-
-Also committed: **`parsetree-bench`** (design section 13), 02d43c5, CI green.
-Its logic is
-`bench/measure.h`: documents as values and the clock as a function, tested with
-a fake clock in `bench_test.cpp` and searched by the IoC check. `bench/main.cpp`
-is the composition root. `tools/ci.sh` builds it in the test steps. On the
-laptop, JSON test data (4.8 MB): parse 213 MB/s, tree 183 MB/s, write 16 MB/s.
-The writer is the slow stage.
-
-Measured on corvus-jupiter (Cortex-A76, g++ 14.2, Release, portable code, one
-core at nice 19 beside other jobs, best of 20 rounds, three runs within 1%):
-parse 102 MB/s, tree 99 MB/s, write 8.3 MB/s over the JSON test data. The
-deeper, denser file (3.3 MB, 458k nodes) parses at 90 MB/s; the 1.5 MB one at
-143. The target is to be set beside RapidJSON and simdjson (decision 41).
-
-Beside the references, same data, best of 20 rounds, MB/s (parse / tree /
-write against RapidJSON SAX / DOM / writer; simdjson DOM as the ceiling):
-- laptop (i9-8950HK, Apple clang 17, -O3): parsetree 254 / 230 / 18.5;
-  RapidJSON 346 / 262 / 307; simdjson 980.
-- corvus-jupiter (Cortex-A76, g++ 14.2, -O3, nice 19): parsetree 103 / 100 / 9;
-  RapidJSON 187-218 / 161 / 195; simdjson 391.
-The references are scratch in `build/fetched` (simdjson v5.6.1 at 2572d541,
-RapidJSON at 297637bc), timed by `build/reference_bench.cpp`. Not the same
-work: RapidJSON's DOM converts numbers and unescapes strings but drops layout;
-parsetree's tree keeps every byte. Its writer prints minified JSON, ours the
-exact source. The laptop's `build/` has no build type (unoptimised); Release
-is in `build/rel`. The earlier laptop figures (213 / 183 / 16) were from it.
-The target is to match RapidJSON (decision 42). Known weaknesses of these
-figures: RapidJSON's writer prints minified JSON, fewer bytes than ours, while
-both rates count input bytes, so the writer row flatters it; jupiter is one
-shared core and RapidJSON's SAX moved 187 to 218 across two runs, so its
-ratios are good to about 15%; the two harnesses differ and that is unmeasured.
-A claim against the target needs at least five runs a side and the spread.
-
-The writer's timebox (decision 44), 2c8900e, CI green: a write keeps each chosen
-outcome by state, what lies ahead, the event and, when its search read it, the
-return stack's top frame. Laptop, Release, five runs: 18.5 -> 78-89 MB/s, still
-a quarter to a third of RapidJSON's writer (307). Not measured on the cluster
-(every core taken at the end of the timebox). The profile after it has no one
-cost on top (the loop, the output appends, the cache lookup, the skip), so the
-next gains are smaller. Known weakness: the cache is on the stack at about
-320 bytes a state (7 KB for JSON); a grammar of C99's size wants it in the
-workspace instead.
+Done and pushed, with gates in `TODO/COMPLETED.md`: the engine, tree, writer,
+grammar builder, the compile-time checks (decisions 36 to 39, 46), the pattern
+state, the JSON plugin with JSONTestSuite conformance, `parsetree-bench`, the
+guides, and the writer's timebox. JSON against RapidJSON (laptop, MB/s, parse /
+tree / write): 254 / 230 / 78-89 against 346 / 262 / 307. The target (decision
+42) is not met; speed work waits for the plugins (decision 44).
 
 **In progress: the C99 plugin**, the hard slice first (the typedef ambiguity, declarators,
 precedence). It needs the rest of the design's instruction set (sections 3, 4,
 5, 6 and 9), none of it built yet. In order, each with its tests from the
 design, the compile-time checks taught each new kind and action, and the writer
 replaying it (section 7):
-1. Frame registers: saved on `call`, restored on `ret` (section 3). Now the
-   registers are one array in the engine's context (`Ctx::r`), and `call`
-   pushes only the resume state on the workspace's return stack.
+1. Done: frame registers (decision 48). `frame(i)` names one, `reg(i)` a
+   global one; the engine and the writer save the frame before a call's
+   actions and restore it on `ret`, in the workspace's frame store.
 2. `compare`: a register against a register or a constant; outcomes `less`,
    `equal`, `greater`; consumes nothing.
 3. `wrap(kind, count)` in the events, the tree builder, the tree and the
@@ -102,6 +39,10 @@ Next, in order:
 3. Later, towards decision 42: the writer on the cluster, five runs a side; its
    cache into the workspace; then design section 10 (dispatch, trie layout,
    scanning), each general (decision 43) and kept only if measured to help.
+
+Known gap: the writer writes a `take` leaf's text without checking its length
+against the count (design section 7 says it writes the count from the text).
+Nothing needs it until tree editing (decision 45), where it belongs.
 
 Nobody waits on this session. The maintainer has yet to read the design (step 1
 goes on meanwhile) and has set the speed target (decision 42). Argus
@@ -328,6 +269,18 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     time, and a project can keep a plugin behind one source file of its own.
     The maintainer's ruling, 2027-01-02. The limits of decision 37 still hold:
     they are about whether a plugin builds at all, not how long it takes.
+
+48. Frame registers: a `call`'s transition saves the caller's frame before its
+    own actions run, so `set(frame(i), v)` on the call sets the frame of the
+    state called, which otherwise starts with its caller's values; `ret`
+    restores the caller's frame. Global registers (`reg(i)`) are never saved.
+    The frames live in the workspace, grown on first use to return depth x the
+    grammar's frame registers, so a grammar without them costs nothing. The
+    writer replays every register action the same way, from the leaf's text or
+    the match's key. Why: this is how an operand's minimum precedence, or a
+    block's indentation, is handed to the state called (design sections 3 and
+    5) without an action of its own; saving after the actions would make the
+    call's sets vanish on return and need a second action to pass a value.
 
 The header block, on every source file:
 

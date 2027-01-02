@@ -158,3 +158,45 @@ JSON 4 s, the 79-state proxy 12 s, the 307-state proxy 61 s, all compile. The
 307-state proxy also compiles with each limit halved, one at a time:
 `-fconstexpr-ops-limit=16777216`, `-fconstexpr-loop-limit=131072`,
 `-ftemplate-depth=450`. Decision 46 is done.
+
+## The JSON plugin beside the reference parsers (decisions 41, 42, 44)
+
+Beside the references, same data, best of 20 rounds, MB/s (parse / tree /
+write against RapidJSON SAX / DOM / writer; simdjson DOM as the ceiling):
+- laptop (i9-8950HK, Apple clang 17, -O3): parsetree 254 / 230 / 18.5;
+  RapidJSON 346 / 262 / 307; simdjson 980.
+- corvus-jupiter (Cortex-A76, g++ 14.2, -O3, nice 19): parsetree 103 / 100 / 9;
+  RapidJSON 187-218 / 161 / 195; simdjson 391.
+The references are scratch in `build/fetched` (simdjson v5.6.1 at 2572d541,
+RapidJSON at 297637bc), timed by `build/reference_bench.cpp`. Not the same
+work: RapidJSON's DOM converts numbers and unescapes strings but drops layout;
+parsetree's tree keeps every byte. Its writer prints minified JSON, ours the
+exact source. The laptop's `build/` has no build type (unoptimised); Release
+is in `build/rel`. The earlier laptop figures (213 / 183 / 16) were from it.
+The target is to match RapidJSON (decision 42). Known weaknesses of these
+figures: RapidJSON's writer prints minified JSON, fewer bytes than ours, while
+both rates count input bytes, so the writer row flatters it; jupiter is one
+shared core and RapidJSON's SAX moved 187 to 218 across two runs, so its
+ratios are good to about 15%; the two harnesses differ and that is unmeasured.
+A claim against the target needs at least five runs a side and the spread.
+
+The writer's timebox (decision 44), 2c8900e, CI green: a write keeps each chosen
+outcome by state, what lies ahead, the event and, when its search read it, the
+return stack's top frame. Laptop, Release, five runs: 18.5 -> 78-89 MB/s, still
+a quarter to a third of RapidJSON's writer (307). Not measured on the cluster
+(every core taken at the end of the timebox). The profile after it has no one
+cost on top (the loop, the output appends, the cache lookup, the skip), so the
+next gains are smaller. Known weakness: the cache is on the stack at about
+320 bytes a state (7 KB for JSON); a grammar of C99's size wants it in the
+workspace instead.
+
+## C99 engine step 1: frame registers (decision 48)
+
+`frame(i)` and `reg(i)` in `grammar.h`; `Workspace::frames` in `limits.h`; the
+engine saves the frame before a call's actions and restores it on `ret`; the
+writer replays `set`, `capture` and `length` with the same frames, the token
+from the leaf's text or the match's key. Tests from the design, section 3: a
+call's set reaches the callee, a return restores the caller's frame, a global
+register keeps its value, a callee starts with its caller's frame, and the
+writer round trips each.
+Gates: 67/67 tests; format check; package check.

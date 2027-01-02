@@ -12,7 +12,9 @@
 // reading constant tables, so every branch the configuration fixes is settled by the compiler. A
 // trampoline loop runs them; only ret has a target known at run time.
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string_view>
@@ -45,6 +47,8 @@ class Engine {
     std::uint32_t depth_limit;
     Limit limit;
     std::array<std::uint64_t, G.registers> r;
+    std::array<std::uint64_t, G.frame_registers> f;  // the current frame's
+    std::uint64_t* frames;                           // the frames saved by calls, one per depth
   };
   using Routine = std::uint32_t (*)(Ctx&);
 
@@ -62,7 +66,9 @@ class Engine {
           0,
           workspace.limits().return_depth,
           Limit::no_limit,
-          {}};
+          {},
+          {},
+          workspace.frames(G.frame_registers)};
     std::uint32_t s = 0;
     while (s < N) s = table[s](c);
     return Result{c.limit == Limit::no_limit ? Status::completed : Status::stopped_at_limit, c.limit, c.cur};
@@ -234,7 +240,7 @@ class Engine {
   static std::uint32_t run_take(Ctx& c) {
     constexpr const StateEntry& st = G.states[S];
     std::uint64_t n = st.count;
-    if constexpr (st.count_reg != none) n = c.r[st.count_reg];
+    if constexpr (st.count_reg != none) n = slot<st.count_reg>(c);
     c.tb = c.cur;
     if (n <= c.size - c.cur) {
       c.te = c.cur = c.cur + static_cast<std::uint32_t>(n);
@@ -280,17 +286,11 @@ class Engine {
       c.sink.leaf(kind, c.tb, c.te);
       return !full(c);
     } else if constexpr (a.kind == ActionKind::set) {
-      c.r[a.arg] = a.value;
+      slot<a.arg>(c) = a.value;
     } else if constexpr (a.kind == ActionKind::capture) {
-      std::uint64_t v = 0;
-      for (std::uint32_t p = c.tb; p < c.te; ++p) {
-        const unsigned d = static_cast<unsigned>(c.in[p]) - '0';
-        if (d > 9) continue;
-        v = v > (0xFFFFFFFFFFFFFFFFull - d) / 10 ? 0xFFFFFFFFFFFFFFFFull : v * 10 + d;
-      }
-      c.r[a.arg] = v;
+      slot<a.arg>(c) = detail::decimal(c.in + c.tb, c.te - c.tb);
     } else {
-      c.r[a.arg] = c.te - c.tb;
+      slot<a.arg>(c) = c.te - c.tb;
     }
     return true;
   }
@@ -300,9 +300,23 @@ class Engine {
     return (act<T, G.transitions[T].actions + static_cast<std::uint32_t>(I)>(c, flushed) && ...);
   }
 
+  template <std::uint32_t R>
+  static std::uint64_t& slot(Ctx& c) {
+    if constexpr ((R & detail::frame_bit) != 0) {
+      return c.f[R & 0xFFu];
+    } else {
+      return c.r[R];
+    }
+  }
+
   template <std::uint32_t T>
   static std::uint32_t apply(Ctx& c) {
     constexpr const Transition& t = G.transitions[T];
+    constexpr std::uint32_t F = G.frame_registers;
+    // A call saves the frame before its actions run, so that they set the frame of the state called.
+    if constexpr (t.move == MoveKind::call && F > 0) {
+      if (c.depth < c.depth_limit) std::copy(c.f.begin(), c.f.end(), c.frames + std::size_t{c.depth} * F);
+    }
     bool flushed = false;
     if (!actions<T>(c, flushed, std::make_index_sequence<G.transitions[T].action_count>{})) return stop_state;
     flush<T>(c, flushed);
@@ -316,7 +330,10 @@ class Engine {
       c.returns[c.depth++] = t.resume;
       return t.target;
     } else if constexpr (t.move == MoveKind::ret) {
-      return c.depth == 0 ? stop_state : c.returns[--c.depth];
+      if (c.depth == 0) return stop_state;
+      --c.depth;
+      if constexpr (F > 0) std::copy(c.frames + std::size_t{c.depth} * F, c.frames + std::size_t{c.depth + 1} * F, c.f.begin());
+      return c.returns[c.depth];
     } else {
       return stop_state;
     }

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <type_traits>
@@ -130,6 +131,12 @@ class Writer {
     std::uint32_t s = 0;
     detail::Ahead ahead = detail::anything;
     Choices choices{};
+    // The registers, replayed as the parse ran them: the register actions, and a call's save of the frame.
+    constexpr std::uint32_t F = G.frame_registers;
+    std::array<std::uint64_t, G.registers> r{};
+    std::array<std::uint64_t, F> f{};
+    std::uint64_t* frames = workspace.frames(F);
+    auto slot = [&](std::uint32_t i) -> std::uint64_t& { return (i & detail::frame_bit) != 0 ? f.data()[i & 0xFFu] : r.data()[i]; };
 
     while (s < N) {
       const StateEntry& st = G.states[s];
@@ -182,10 +189,23 @@ class Writer {
         scur += static_cast<std::uint32_t>(k.size());
       }
 
+      if (F > 0 && t.move == MoveKind::call && depth < depth_limit) std::copy(f.begin(), f.end(), frames + std::size_t{depth} * F);
+      const std::string_view token = t.reads_token ? token_of(st, o, key, t, events) : std::string_view{};
       bool moved = false;
       for (std::uint32_t a = t.actions; a < t.actions + t.action_count; ++a) {
         const Action& act = G.actions[a];
-        if (act.kind != ActionKind::open && act.kind != ActionKind::leaf && act.kind != ActionKind::close) continue;
+        if (act.kind == ActionKind::set) {
+          slot(act.arg) = act.value;
+          continue;
+        }
+        if (act.kind == ActionKind::capture) {
+          slot(act.arg) = detail::decimal(reinterpret_cast<const unsigned char*>(token.data()), static_cast<std::uint32_t>(token.size()));
+          continue;
+        }
+        if (act.kind == ActionKind::length) {
+          slot(act.arg) = token.size();
+          continue;
+        }
         const Event next = events.peek();
         if (!fits(act, next)) return false;
         if (act.kind == ActionKind::leaf) {
@@ -212,7 +232,13 @@ class Writer {
         returns[depth++] = t.resume;
         s = t.target;
       } else if (t.move == MoveKind::ret) {
-        s = depth == 0 ? N : returns[--depth];
+        if (depth == 0) {
+          s = N;
+        } else {
+          --depth;
+          if (F > 0) std::copy(frames + std::size_t{depth} * F, frames + std::size_t{depth + 1} * F, f.begin());
+          s = returns[depth];
+        }
       } else {
         s = N;
       }
@@ -229,6 +255,19 @@ class Writer {
     for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
       if (G.keys[k].outcome == o) return G.key(k);
     }
+    return {};
+  }
+
+  // The token the parse's state consumed, as the writer writes it: a leaf's text, or a match's key.
+  static std::string_view token_of(const StateEntry& st, std::uint32_t o, bool key, const Transition& t, Events events) {
+    if (t.leaf) {
+      for (std::uint32_t a = t.actions; a < t.actions + t.action_count; ++a) {
+        const Action& act = G.actions[a];
+        if (act.kind == ActionKind::leaf) return events.peek().type == Type::leaf ? events.tree.text(events.peek().node) : std::string_view{};
+        if (act.kind == ActionKind::open || act.kind == ActionKind::close) events.advance();
+      }
+    }
+    if (st.kind == StateKind::match && key) return first_key(st, o);
     return {};
   }
 

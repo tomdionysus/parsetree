@@ -91,7 +91,7 @@ Each kind has its own rule function:
 - `match(arms...)`
 - `until(arms...)`
 - `span(set, arms...)`
-- `take(count, arms...)`, where `count` is a number or `reg(i)`
+- `take(count, arms...)`, where `count` is a number, `reg(i)` or `frame(i)`
 - `pattern(p, arms...)`
 
 ### Actions
@@ -101,9 +101,9 @@ Each kind has its own rule function:
 | `open(Kind::k)` | Opens a node of kind `k` |
 | `leaf(Kind::k)` | A leaf of kind `k` holding the state's text (it may be empty) |
 | `close()` | Closes the innermost open node |
-| `set(reg(i), v)` | Sets register `i` to `v` |
-| `capture(reg(i))` | Sets register `i` to the state's text read as a decimal number |
-| `length(reg(i))` | Sets register `i` to the length of the state's text |
+| `set(r, v)` | Sets register `r`, a `reg(i)` or a `frame(i)`, to `v` |
+| `capture(r)` | Sets register `r` to the state's text read as a decimal number |
+| `length(r)` | Sets register `r` to the length of the state's text |
 
 - The state's text depends on the kind of state:
   - a `Match`: the key;
@@ -111,8 +111,14 @@ Each kind has its own rule function:
   - a `Span`, `Pattern` or `Take`: what it read.
 - Text the state consumed that no leaf holds is sent as a *literal*. An until's
   terminator is sent as a literal.
-- Registers are unsigned 64-bit, 0 to 255. A `Take` reads its count from one,
-  which is how length-prefixed data is parsed. `engine_test.cpp` has a
+- Registers are unsigned 64-bit, 0 to 255 of each sort. A `Take` reads its
+  count from one, which is how length-prefixed data is parsed.
+- `reg(i)` is a global register: one value for the whole parse.
+- `frame(i)` is a frame register: each call has its own. A `call`'s transition
+  saves the caller's frame before its actions run, so a `set(frame(i), v)` on
+  the call sets it for the state called; the state called otherwise starts
+  with its caller's values. `ret` puts the caller's frame back. This is how a
+  value, such as a block's indentation, is handed down a recursion. `engine_test.cpp` has a
   netstring grammar that does this.
 
 ### Moves
@@ -224,7 +230,7 @@ above.
 | an outcome given two transitions | One arm per outcome |
 | an empty key / a key given twice in one state / an empty terminator | What it says |
 | a comment with an empty opening or close | Both must be non-empty |
-| a register number over 255 | Registers are 0 to 255 |
+| a register number over 255 | Registers are 0 to 255, of each sort |
 | a node kind outside 0 to 0xFFFE / an open or leaf names a kind the plugin's name table does not have | The enum and `KindNames` must agree |
 | a pattern with an empty byte set / a pattern whose DFA has more than 65534 states | Simplify the pattern |
 | a state the parse can never enter | Remove it, or reach it |

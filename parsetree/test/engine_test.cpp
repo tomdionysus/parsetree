@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 
+#include "parsetree/parsetree.h"
 #include "parsetree/tree.h"
 
 namespace {
@@ -208,6 +209,65 @@ TEST(Skip, SpacesAndCommentsAreTrivia) { EXPECT_EQ(run("  /* c */ x /* open"), "
 
 TEST(Call, OpensNestAndReturnToTheCaller) {
   EXPECT_EQ(run("(a(b))"), "open2@0 lit[0,1) leaf3[1,2) open2@2 lit[2,3) leaf3[3,4) lit[4,5) close@5 lit[5,6) close@6 ");
+}
+
+// Frame and global registers (the design, section 3): f takes as many bytes as the frame register holds,
+// g as many as the global one. A digit sets both; "[" opens a node and calls with the frame register 2.
+namespace frames {
+struct Top;
+struct Body;
+struct TakeF;
+struct TakeG;
+struct Top : Match {
+  static constexpr auto rule =
+      match(on("1") >> leaf(K::len) >> set(frame(0), 1) >> set(reg(0), 1) >> go<Top>(), on("[") >> open(K::c) >> set(frame(0), 2) >> call<Body, Top>(),
+            on("f") >> call<TakeF, Top>(), on("g") >> call<TakeG, Top>(), no_match >> stop(), end >> stop());
+};
+struct Body : Match {
+  static constexpr auto rule =
+      match(on("3") >> leaf(K::len) >> set(frame(0), 3) >> set(reg(0), 3) >> go<Body>(), on("[") >> open(K::c) >> call<Body, Body>(),
+            on("f") >> call<TakeF, Body>(), on("g") >> call<TakeG, Body>(), on("]") >> close() >> ret(), no_match >> stop(), end >> stop());
+};
+struct TakeF : Take {
+  static constexpr auto rule = take(frame(0), done >> leaf(K::a) >> ret(), end >> leaf(K::rest) >> stop());
+};
+struct TakeG : Take {
+  static constexpr auto rule = take(reg(0), done >> leaf(K::b) >> ret(), end >> leaf(K::cut) >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Top, Body, TakeF, TakeG>();
+}  // namespace frames
+
+std::string framed(std::string_view input) {
+  Workspace ws;
+  Recorder r;
+  EXPECT_TRUE(parse<frames::grammar>(input, ws, r).completed());
+  return r.out;
+}
+
+TEST(Registers, ACallsActionsSetTheFrameOfTheStateCalled) { EXPECT_EQ(framed("1[fxy]"), "leaf5[0,1) open2@1 lit[1,2) lit[2,3) leaf0[3,5) lit[5,6) close@6 "); }
+
+TEST(Registers, AReturnRestoresTheCallersFrame) {
+  EXPECT_EQ(framed("1[3fxyz]fq"), "leaf5[0,1) open2@1 lit[1,2) leaf5[2,3) lit[3,4) leaf0[4,7) lit[7,8) close@8 lit[8,9) leaf0[9,10) ");
+}
+
+TEST(Registers, AGlobalRegisterKeepsItsValueAcrossAReturn) {
+  EXPECT_EQ(framed("1[3]gxyz"), "leaf5[0,1) open2@1 lit[1,2) leaf5[2,3) lit[3,4) close@4 lit[4,5) leaf1[5,8) ");
+}
+
+TEST(Registers, ACalledStateStartsWithItsCallersFrame) {
+  // The nested call's actions set nothing, so the inner body sees the outer body's 3.
+  EXPECT_EQ(framed("1[3[fxyz]]"), "leaf5[0,1) open2@1 lit[1,2) leaf5[2,3) open2@3 lit[3,4) lit[4,5) leaf0[5,8) lit[8,9) close@9 lit[9,10) close@10 ");
+}
+
+TEST(Registers, TheWriterReplaysThemToWriteTheSourceBack) {
+  for (const std::string_view input : {"1[fxy]", "1[3fxyz]fq", "1[3]gxyz", "1[3[fxyz]]", "f", "[[[fxy]fxy]g]g"}) {
+    Workspace ws;
+    Tree tree;
+    parse_tree<frames::grammar>(input, ws, tree);
+    std::string out;
+    EXPECT_TRUE(write<frames::grammar>(tree, ws, out)) << input;
+    EXPECT_EQ(out, input);
+  }
 }
 
 TEST(Limits, TheReturnDepthStopsTheParseAndSaysWhere) {

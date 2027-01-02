@@ -51,11 +51,38 @@ struct Action {
   std::uint64_t value = 0;
 };
 
-// A register, by number. Registers are unsigned 64-bit integers, zero when a parse starts.
+namespace detail {
+// A frame register's number carries this bit; a global register's does not.
+inline constexpr std::uint32_t frame_bit = 0x100u;
+
+// What capture stores: the decimal digits of the text, other bytes ignored, saturating at the maximum.
+constexpr std::uint64_t decimal(const unsigned char* p, std::uint32_t n) {
+  std::uint64_t v = 0;
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const unsigned d = static_cast<unsigned>(p[i]) - '0';
+    if (d > 9) continue;
+    v = v > (0xFFFFFFFFFFFFFFFFull - d) / 10 ? 0xFFFFFFFFFFFFFFFFull : v * 10 + d;
+  }
+  return v;
+}
+}  // namespace detail
+
+// A register, by number from 0 to 255. Registers are unsigned 64-bit integers, zero when a parse starts.
+// A global register, reg(i), keeps its value across calls and returns. A frame register, frame(i), is
+// saved when a call is made, before the call's actions run, and restored when the call returns: so the
+// actions of a call set the values the state called starts with, and the caller's are back when it
+// resumes. The two are numbered apart: reg(0) and frame(0) are different registers.
 struct Reg {
   std::uint32_t index;
 };
-constexpr Reg reg(std::uint32_t index) { return Reg{index}; }
+constexpr Reg reg(std::uint32_t index) {
+  if (index >= 256) configuration_error("a register number over 255");
+  return Reg{index};
+}
+constexpr Reg frame(std::uint32_t index) {
+  if (index >= 256) configuration_error("a register number over 255");
+  return Reg{index | detail::frame_bit};
+}
 
 // The tree actions. A kind is the plugin's enumeration; its values must fit 16 bits, and 0xFFFF is the root's.
 template <class K>
@@ -270,6 +297,8 @@ struct Transition {
   std::uint32_t resume = none;
   // The transition makes the state's text a leaf, so it is not a literal token.
   bool leaf = false;
+  // Whether a register action reads the state's token, which the writer then works out before it acts.
+  bool reads_token = false;
 };
 
 // A ternary search tree node: one byte, the trees of lower and higher bytes, the tree of the bytes that
@@ -326,6 +355,7 @@ struct Machine {
   static constexpr std::size_t transition_count = NO;
   static constexpr std::size_t action_count = NA;
   std::uint32_t registers = 0;
+  std::uint32_t frame_registers = 0;
   std::array<StateEntry, NS> states{};
   std::array<Transition, NO> transitions{};
   std::array<Action, NA> actions{};
@@ -506,8 +536,8 @@ constexpr std::uint32_t add_chars(M& m, Cursor& at, std::string_view text) {
 template <class M>
 constexpr void note_register(M& m, std::uint32_t index) {
   if (index == none) return;
-  if (index >= 256) configuration_error("a register number over 255");
-  if (index + 1 > m.registers) m.registers = index + 1;
+  std::uint32_t& count = (index & frame_bit) != 0 ? m.frame_registers : m.registers;
+  if ((index & 0xFFu) + 1 > count) count = (index & 0xFFu) + 1;
 }
 
 // Inserts the keys keys[first, first + count) into the state's trie, medians first, so that each run of
@@ -613,6 +643,7 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
       m.actions[at.action++] = a;
       if (a.kind == ActionKind::leaf) t.leaf = true;
       if (a.kind == ActionKind::set || a.kind == ActionKind::capture || a.kind == ActionKind::length) note_register(m, a.arg);
+      if (a.kind == ActionKind::capture || a.kind == ActionKind::length) t.reads_token = true;
       if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf) && a.arg >= 0xFFFFu) configuration_error("a node kind outside 0 to 0xFFFE");
     }
     if constexpr (std::is_same_v<Mv, Ret>) {
@@ -754,6 +785,7 @@ template <class S>
 struct Piece {
   static constexpr Cursor n = sizes_of<S>;
   std::uint32_t registers = 0;
+  std::uint32_t frame_registers = 0;
   std::uint32_t trie_used = 0;  // of the n.trie nodes the keys may need, those they do
   Slice<StateEntry, 1> states{};
   Slice<Transition, n.transition> transitions{};
@@ -1495,6 +1527,7 @@ struct Compiled {
     place(m.keys, p.keys);
     place(m.patterns, p.patterns);
     if (p.registers > m.registers) m.registers = p.registers;
+    if (p.frame_registers > m.frame_registers) m.frame_registers = p.frame_registers;
   }
   static constexpr M build() {
     M m{};
