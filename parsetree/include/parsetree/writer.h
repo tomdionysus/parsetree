@@ -227,6 +227,18 @@ class Writer {
         out.append(k.data(), k.size());
         scur += static_cast<std::uint32_t>(k.size());
       }
+      // An infix's operator, from its leaf or the one the state has, must be one the parse would take here.
+      std::uint32_t rhs = 0;
+      if (st.kind == StateKind::infix && o == 0) {
+        const std::string_view text = t.leaf ? token_of(st, o, key, t, events) : G.key(st.keys);
+        const std::uint32_t k = operator_of(st, text);
+        if (k == none || G.keys[k].prec < slot(st.compare_reg)) return false;
+        rhs = G.keys[k].rhs;
+        if (!t.leaf) {
+          out.append(text.data(), text.size());
+          scur += static_cast<std::uint32_t>(text.size());
+        }
+      }
 
       if (F > 0 && t.move == MoveKind::call && depth < depth_limit) std::copy_n(f.data(), F, frames + std::size_t{depth} * F);
       const std::string_view token = t.reads_token ? token_of(st, o, key, t, events) : std::string_view{};
@@ -243,6 +255,10 @@ class Writer {
         }
         if (act.kind == ActionKind::length) {
           slot(act.arg) = token.size();
+          continue;
+        }
+        if (act.kind == ActionKind::precedence) {
+          slot(act.arg) = rhs;
           continue;
         }
         const Event next = events.peek();
@@ -308,7 +324,16 @@ class Writer {
       }
     }
     if (st.kind == StateKind::match && key) return first_key(st, o);
+    if (st.kind == StateKind::infix && o == 0) return first_key(st, o);
     return {};
+  }
+
+  // The key of an infix state whose text is this, or none.
+  static std::uint32_t operator_of(const StateEntry& st, std::string_view text) {
+    for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
+      if (G.key(k) == text) return k;
+    }
+    return none;
   }
 
   static bool fits(const Action& a, const Event& e) {

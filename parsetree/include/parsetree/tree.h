@@ -102,7 +102,7 @@ class TreeBuilder {
     }
     std::uint32_t first = last;
     std::uint32_t before = previous(last);
-    for (std::uint32_t taken = 1; taken < count && before != none; ++taken) {
+    for (std::uint32_t got = 1; got < count && before != none; ++got) {
       first = before;
       before = previous(first);
     }

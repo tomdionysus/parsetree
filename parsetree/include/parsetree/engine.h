@@ -49,6 +49,7 @@ class Engine {
     std::array<std::uint64_t, G.registers> r;
     std::array<std::uint64_t, G.frame_registers> f;  // the current frame's
     std::uint64_t* frames;                           // the frames saved by calls, one per depth
+    std::uint32_t rhs;                               // the last operator's minimum for its right operand
   };
   using Routine = std::uint32_t (*)(Ctx&);
 
@@ -68,7 +69,8 @@ class Engine {
           Limit::no_limit,
           {},
           {},
-          workspace.frames(G.frame_registers)};
+          workspace.frames(G.frame_registers),
+          0};
     std::uint32_t s = 0;
     while (s < N) s = table[s](c);
     return Result{c.limit == Limit::no_limit ? Status::completed : Status::stopped_at_limit, c.limit, c.cur};
@@ -96,8 +98,10 @@ class Engine {
       o = run_pattern<S>(c);
     } else if constexpr (st.kind == StateKind::take) {
       o = run_take<S>(c);
-    } else {
+    } else if constexpr (st.kind == StateKind::compare) {
       o = run_compare<S>(c);
+    } else {
+      o = run_infix<S>(c);
     }
     return dispatch<G.states[S].outcomes>(c, o, std::make_index_sequence<G.states[S].outcome_count>{});
   }
@@ -263,6 +267,42 @@ class Engine {
     return v < with ? 0 : v == with ? 1 : 2;
   }
 
+  // taken: the longest operator, if its precedence is at least the minimum; else no_match, nothing consumed.
+  template <std::uint32_t S>
+  static std::uint32_t run_infix(Ctx& c) {
+    constexpr const StateEntry& st = G.states[S];
+    std::uint32_t n = st.trie;
+    std::uint32_t p = c.cur;
+    std::uint32_t best = none;
+    std::uint32_t best_end = 0;
+    while (n != none && p < c.size) {
+      const unsigned char b = c.in[p];
+      const TrieNode& node = G.trie[n];
+      if (b < node.byte) {
+        n = node.lo;
+      } else if (b > node.byte) {
+        n = node.hi;
+      } else {
+        ++p;
+        if (node.outcome != none) {
+          best = node.outcome;
+          best_end = p;
+        }
+        n = node.eq;
+      }
+    }
+    c.tb = c.te = c.cur;
+    if (best == none) return 1;
+    if constexpr (!st.set.empty()) {
+      if (st.set.has(c.in[best_end - 1]) && best_end < c.size && st.set.has(c.in[best_end])) return 1;
+    }
+    const Key& k = G.keys[st.keys + best];
+    if (k.prec < slot<st.compare_reg>(c)) return 1;
+    c.rhs = k.rhs;
+    c.te = c.cur = best_end;
+    return 0;
+  }
+
   static bool full(Ctx& c) {
     if constexpr (requires(Sink& s) { s.full(); }) {
       if (c.sink.full()) {
@@ -305,6 +345,8 @@ class Engine {
       return !full(c);
     } else if constexpr (a.kind == ActionKind::set) {
       slot<a.arg>(c) = a.value;
+    } else if constexpr (a.kind == ActionKind::precedence) {
+      slot<a.arg>(c) = c.rhs;
     } else if constexpr (a.kind == ActionKind::capture) {
       slot<a.arg>(c) = detail::decimal(c.in + c.tb, c.te - c.tb);
     } else {

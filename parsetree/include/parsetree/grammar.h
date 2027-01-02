@@ -33,6 +33,10 @@ namespace parsetree {
 // Never defined, and not constexpr: a configuration fault found while the machine is built calls it,
 // which stops the compiler at the call with the reason in view.
 void configuration_error(const char* reason);
+// A precedence action reads the operator an infix state has just taken, so it belongs only in that arm.
+constexpr void precedence_outside_taken(bool outside) {
+  if (outside) configuration_error("a precedence action outside an infix state's taken arm");
+}
 
 // A plugin's node kinds by name, one per enumerator in order: the plugin specialises this for its
 // enumeration, giving static constexpr std::array<std::string_view, N> names. The Kinds check reads it,
@@ -40,9 +44,9 @@ void configuration_error(const char* reason);
 template <class Kind>
 struct KindNames;
 
-enum class StateKind : std::uint8_t { match, until, span, pattern, take, compare };
+enum class StateKind : std::uint8_t { match, until, span, pattern, take, compare, infix };
 enum class MoveKind : std::uint8_t { go, call, ret, stop };
-enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length, wrap };
+enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length, wrap, precedence };
 
 // What a transition does before it moves.
 struct Action {
@@ -109,6 +113,9 @@ constexpr Action wrap(K kind, std::uint32_t count) {
 constexpr Action set(Reg r, std::uint64_t value) { return Action{ActionKind::set, r.index, value}; }
 constexpr Action capture(Reg r) { return Action{ActionKind::capture, r.index, 0}; }
 constexpr Action length(Reg r) { return Action{ActionKind::length, r.index, 0}; }
+// In an infix state's taken arm: sets the register to the minimum precedence of the operator's right
+// operand, its precedence if it is right-associative and one more if it is left-associative.
+constexpr Action precedence(Reg r) { return Action{ActionKind::precedence, r.index, 0}; }
 
 // The moves.
 template <class S>
@@ -142,7 +149,7 @@ template <>
 struct IsMove<Stop> : std::true_type {};
 
 // The outcome a transition is for.
-enum class Tag : std::uint8_t { key, no_match, end, matched, done, less, equal, greater };
+enum class Tag : std::uint8_t { key, no_match, end, matched, done, less, equal, greater, taken };
 
 template <std::size_t NK>
 struct Outcome {
@@ -164,6 +171,8 @@ inline constexpr Outcome<0> done{Tag::done, {}};
 inline constexpr Outcome<0> less{Tag::less, {}};
 inline constexpr Outcome<0> equal{Tag::equal, {}};
 inline constexpr Outcome<0> greater{Tag::greater, {}};
+// An infix state's outcome when it takes an operator.
+inline constexpr Outcome<0> taken{Tag::taken, {}};
 
 // An outcome with its actions and, once complete, its move.
 template <std::size_t NK, std::size_t NA, class M>
@@ -232,6 +241,38 @@ constexpr Rule<StateKind::take, Arms...> take(Count count, const Arms&... arms) 
 template <class... Arms>
 constexpr Rule<StateKind::compare, Arms...> compare(Reg r, Count with, const Arms&... arms) {
   return {{}, with, {arms...}, r.index};
+}
+
+// An operator of an infix state: its text, its precedence (higher binds tighter) and its associativity.
+struct Op {
+  std::string_view text;
+  std::uint32_t prec = 0;
+  bool right = false;
+};
+constexpr Op left(std::string_view text, std::uint32_t prec) { return Op{text, prec, false}; }
+constexpr Op right(std::string_view text, std::uint32_t prec) { return Op{text, prec, true}; }
+
+template <std::size_t NO>
+struct Operators {
+  std::array<Op, NO> ops;
+};
+template <class... T>
+constexpr Operators<sizeof...(T)> operators(const T&... ops) {
+  static_assert(sizeof...(T) > 0, "operators() needs at least one operator");
+  return Operators<sizeof...(T)>{{ops...}};
+}
+
+template <std::size_t NO, class... Arms>
+struct InfixRule {
+  std::uint32_t reg;  // the register holding the minimum precedence
+  std::array<Op, NO> ops;
+  std::tuple<Arms...> arms;
+};
+// Takes the longest operator at the cursor if its precedence is at least register min's value: taken.
+// Otherwise, or with no operator there, no_match, and nothing is consumed.
+template <std::size_t NO, class... Arms>
+constexpr InfixRule<NO, Arms...> infix(Reg min, const Operators<NO>& ops, const Arms&... arms) {
+  return {min.index, ops.ops, {arms...}};
 }
 
 template <std::size_t NP, class... Arms>
@@ -303,6 +344,11 @@ struct Take : State {
 struct Compare : State {
   static constexpr StateKind kind = StateKind::compare;
 };
+struct Infix : State {
+  static constexpr StateKind kind = StateKind::infix;
+  // As for a match: an operator whose last byte is in this set counts only if the byte after it is not.
+  static constexpr ByteSet boundary{};
+};
 
 // ---------------------------------------------------------------------------------------------------
 // The machine: what grammar<>() derives from a plugin's states.
@@ -311,6 +357,9 @@ struct Key {
   std::uint32_t offset = 0;
   std::uint32_t length = 0;
   std::uint32_t outcome = none;
+  // An infix state's operator: its precedence, and the minimum it sets for its right operand.
+  std::uint32_t prec = 0;
+  std::uint32_t rhs = 0;
 };
 
 struct Transition {
@@ -431,6 +480,10 @@ struct RuleTraits<Rule<K, Arms...>> {
 };
 template <std::size_t NP, class... Arms>
 struct RuleTraits<PatternRule<NP, Arms...>> : RuleTraits<Rule<StateKind::pattern, Arms...>> {};
+template <std::size_t NO, class... Arms>
+struct RuleTraits<InfixRule<NO, Arms...>> : RuleTraits<Rule<StateKind::infix, Arms...>> {
+  static constexpr std::size_t keys = NO + RuleTraits<Rule<StateKind::infix, Arms...>>::keys;
+};
 
 // The outcomes a state of each kind has besides one per key set.
 constexpr std::uint32_t fixed_outcomes(StateKind k) {
@@ -446,6 +499,8 @@ constexpr std::uint32_t fixed_outcomes(StateKind k) {
       return 2;  // done, end
     case StateKind::compare:
       return 3;  // less, equal, greater
+    case StateKind::infix:
+      return 2;  // taken, no_match
   }
   return 0;
 }
@@ -474,6 +529,9 @@ constexpr std::size_t chars_of() {
       },
       S::rule.arms);
   for (std::size_t i = 0; i < S::skip.comments; ++i) n += S::skip.comment[i].open.size() + S::skip.comment[i].close.size();
+  if constexpr (RuleTraits<RuleOf<S>>::kind == StateKind::infix) {
+    for (const Op& op : S::rule.ops) n += op.text.size();
+  }
   return n;
 }
 
@@ -492,6 +550,10 @@ constexpr std::size_t trie_of() {
            ...);
         },
         S::rule.arms);
+    return n;
+  } else if constexpr (RuleTraits<RuleOf<S>>::kind == StateKind::infix) {
+    std::size_t n = 0;
+    for (const Op& op : S::rule.ops) n += op.text.size();
     return n;
   } else {
     return 0;
@@ -543,6 +605,10 @@ constexpr std::uint32_t outcome_index(StateKind kind, Tag tag, std::uint32_t key
       if (tag == Tag::equal) return 1;
       if (tag == Tag::greater) return 2;
       break;
+    case StateKind::infix:
+      if (tag == Tag::taken) return 0;
+      if (tag == Tag::no_match) return 1;
+      break;
   }
   configuration_error("an outcome this kind of state does not have");
   return none;
@@ -575,7 +641,7 @@ constexpr void note_register(M& m, std::uint32_t index) {
 // Inserts the keys keys[first, first + count) into the state's trie, medians first, so that each run of
 // siblings is balanced.
 template <class M>
-constexpr std::uint32_t build_trie(M& m, Cursor& at, std::uint32_t first, std::uint32_t count, bool fold) {
+constexpr std::uint32_t build_trie(M& m, Cursor& at, std::uint32_t first, std::uint32_t count, bool fold, bool by_key = false) {
   std::array<std::uint32_t, M{}.keys.size() + 1> order{};
   for (std::uint32_t i = 0; i < count; ++i) order[i] = first + i;
   auto folded = [&](std::uint32_t k, std::uint32_t i) {
@@ -617,7 +683,7 @@ constexpr std::uint32_t build_trie(M& m, Cursor& at, std::uint32_t first, std::u
         n = m.trie[n].hi;
       } else if (i + 1 == m.keys[k].length) {
         if (m.trie[n].outcome != none) configuration_error("a key given twice in one state");
-        m.trie[n].outcome = m.keys[k].outcome;
+        m.trie[n].outcome = by_key ? k - first : m.keys[k].outcome;
         return;
       } else {
         side = 2;
@@ -674,7 +740,9 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
     for (const Action& a : arm.actions) {
       m.actions[at.action++] = a;
       if (a.kind == ActionKind::leaf) t.leaf = true;
-      if (a.kind == ActionKind::set || a.kind == ActionKind::capture || a.kind == ActionKind::length) note_register(m, a.arg);
+      if (a.kind == ActionKind::set || a.kind == ActionKind::capture || a.kind == ActionKind::length || a.kind == ActionKind::precedence)
+        note_register(m, a.arg);
+      precedence_outside_taken(a.kind == ActionKind::precedence && (T::kind != StateKind::infix || arm.outcome.tag != Tag::taken));
       if (a.kind == ActionKind::capture || a.kind == ActionKind::length) t.reads_token = true;
       if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf || a.kind == ActionKind::wrap) && a.arg >= 0xFFFFu)
         configuration_error("a node kind outside 0 to 0xFFFE");
@@ -757,6 +825,17 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
     st.count = S::rule.count.value;
     st.count_reg = S::rule.count.reg;
     note_register(m, st.count_reg);
+  } else if constexpr (T::kind == StateKind::infix) {
+    st.set = S::boundary;
+    st.compare_reg = S::rule.reg;
+    note_register(m, st.compare_reg);
+    for (const Op& op : S::rule.ops) {
+      if (op.prec == 0xFFFFFFFFu) configuration_error("an operator's precedence over 0xFFFFFFFE");
+      m.keys[at.key] = Key{add_chars(m, at, op.text), static_cast<std::uint32_t>(op.text.size()), 0, op.prec, op.right ? op.prec : op.prec + 1};
+      ++at.key;
+    }
+    st.key_count = at.key - st.keys;
+    st.trie = build_trie(m, at, st.keys, st.key_count, false, true);
   } else {
     static_assert(S::skip.empty(), "a compare state reads nothing, so it has no skip rule");
     st.count = S::rule.count.value;
@@ -1006,6 +1085,15 @@ constexpr bool step(const M& m, const StateEntry& st, std::uint32_t o, const Ahe
       // The analysis does not know the registers, so each outcome may happen; none consumes anything.
       after = a;
       return true;
+    case StateKind::infix:
+      // Nor the minimum: taken wherever an operator may start; no_match anywhere, consuming nothing.
+      if (o == 0) {
+        if (meet(a.next, first_bytes(m, st, 0)).empty()) return false;
+        after = anything;
+        return true;
+      }
+      after = a;
+      return true;
   }
   return false;
 }
@@ -1233,6 +1321,7 @@ constexpr Events<M> first_events(const M& m, const Flow<M>& f, std::uint32_t s, 
 
 template <class M>
 constexpr std::uint32_t no_match_outcome(const StateEntry& st) {
+  if (st.kind == StateKind::infix) return 1;
   return st.kind == StateKind::match || st.kind == StateKind::span || st.kind == StateKind::pattern ? st.outcome_count - 2 : none;
 }
 
@@ -1261,6 +1350,8 @@ constexpr bool text_kept(const M& m, const StateEntry& st, std::uint32_t o) {
       return t.leaf || (o == 0 && st.count_reg == none && st.count == 0);
     case StateKind::compare:
       return true;
+    case StateKind::infix:
+      return o == 1 || t.leaf || keys == 1;
   }
   return false;
 }
@@ -1280,6 +1371,8 @@ constexpr bool consumes_nothing(const StateEntry& st, std::uint32_t o) {
       return o == 0 && st.count_reg == none && st.count == 0;
     case StateKind::compare:
       return true;
+    case StateKind::infix:
+      return o == 1;
   }
   return false;
 }
@@ -1363,6 +1456,8 @@ constexpr bool may_stay(const StateEntry& st, std::uint32_t o, const Ahead& a) {
       return o == 0 ? st.count_reg != none || st.count == 0 : a.end;
     case StateKind::compare:
       return true;
+    case StateKind::infix:
+      return o == 1;
   }
   return true;
 }

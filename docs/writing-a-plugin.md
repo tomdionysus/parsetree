@@ -25,7 +25,7 @@ An arm's *actions* send events to the tree. Its *move* says where the parse goes
 next. Whitespace and comments go in a state's *skip*, and the parser reads them
 before the state's own work.
 
-### The six kinds of state
+### The seven kinds of state
 
 | Kind | Reads | Outcomes, in this order |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ before the state's own work.
 | `Pattern` | The longest match of a pattern | `matched`, `no_match`, `end` |
 | `Take` | A fixed number of bytes, or the number in a register | `done`, `end` |
 | `Compare` | Nothing: it compares a register with a number or a register | `less`, `equal`, `greater` |
+| `Infix` | The longest of its operators, if its precedence is at least a register's value | `taken`, `no_match` |
 
 What each outcome means:
 
@@ -104,6 +105,54 @@ Each kind has its own rule function:
 - `pattern(p, arms...)`
 - `compare(r, with, arms...)`, where `r` is a register and `with` a number or
   a register
+- `infix(min, operators(left("+", 4), right("=", 1), ...), arms...)`, where
+  `min` is the register holding the minimum precedence
+
+### Expressions: `Infix`
+
+An `Infix` state reads a binary operator by precedence climbing. Each operator
+has a precedence (a higher one binds tighter) and is `left` or `right`
+associative.
+
+- `taken` means the longest operator at the cursor has a precedence of at
+  least the register's value. The cursor moves past it, and the state's text
+  is the operator.
+- `no_match` means there is no operator there, or the longest one binds more
+  loosely than the minimum. Nothing is consumed, so a caller's `Infix` sees
+  the same operator. The end of input is `no_match` too. The state does not
+  fall back to a shorter operator: at `<<=`, a table holding `<<` and `<<=`
+  tries `<<=` only.
+- `static constexpr ByteSet boundary` works as it does for a `Match`, for
+  operators spelled as words (`in`, `instanceof`).
+- `precedence(r)`, allowed only in the `taken` arm, sets register `r` to the
+  minimum for the operator's right operand: its own precedence if it is
+  right-associative, one more if it is left-associative.
+
+The usual shape keeps the minimum in a frame register, so each call has its
+own and a return brings back the caller's:
+
+```cpp
+struct Operand : Span { /* reads an operand, then go<Op>() */ };
+struct Op : Infix {
+  static constexpr auto rule = infix(frame(0),
+      operators(right("=", 1), left("+", 4), left("-", 4), left("*", 5)),
+      taken >> leaf(K::op) >> precedence(frame(0)) >> call<Operand, Join>(),
+      no_match >> ret());
+};
+struct Join : Take {
+  static constexpr auto rule = take(0u, done >> wrap(K::binary, 3) >> go<Op>(), end >> stop());
+};
+```
+
+`1+2*3` is then `binary(1 + binary(2 * 3))`, and `1-2-3` is
+`binary(binary(1 - 2) - 3)`. The register starts at 0, which admits every
+operator.
+
+The writer accepts an operator leaf only if its text is one of the state's
+operators and its precedence is at least the minimum at that point, so a tree
+that no parse would yield (a left-associative `1+(2-3)` with no brackets) is
+refused. It does not yet check the boundary or that a longer operator would
+not have matched the written text; that belongs to tree editing.
 
 ### Actions
 
@@ -116,9 +165,11 @@ Each kind has its own rule function:
 | `set(r, v)` | Sets register `r`, a `reg(i)` or a `frame(i)`, to `v` |
 | `capture(r)` | Sets register `r` to the state's text read as a decimal number |
 | `length(r)` | Sets register `r` to the length of the state's text |
+| `precedence(r)` | In an `Infix` state's `taken` arm: sets register `r` to the minimum precedence for the operator's right operand |
 
 - The state's text depends on the kind of state:
   - a `Match`: the key;
+  - an `Infix`: the operator;
   - an `Until`: the content before the terminator;
   - a `Span`, `Pattern` or `Take`: what it read.
 - `wrap` builds a node after its children, which is how an operator joins the
@@ -252,6 +303,8 @@ above.
 | a compare state reads nothing, so it has no skip rule | Put the skip on the state before it |
 | a node kind outside 0 to 0xFFFE / an open, leaf or wrap names a kind the plugin's name table does not have | The enum and `KindNames` must agree |
 | a wrap of no children | `n` is at least 1 |
+| `precedence_outside_taken` | A `precedence` action reads the operator an `Infix` state took: put it in that state's `taken` arm |
+| an operator's precedence over 0xFFFFFFFE | Use smaller precedences |
 | a kind that is wrapped is also opened or made a leaf | The writer knows a wrapped node by its kind: give it a kind of its own |
 | a pattern with an empty byte set / a pattern whose DFA has more than 65534 states | Simplify the pattern |
 | a state the parse can never enter | Remove it, or reach it |

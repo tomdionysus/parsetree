@@ -495,6 +495,120 @@ TEST(Wrap, TheWriterRefusesAWrapOfTheWrongCount) {
   EXPECT_FALSE(write<sums::grammar>(tree, ws, out));
 }
 
+// Infix (the design, section 5): precedence climbing. An operand, then an infix state in the operand's
+// frame, whose minimum is frame(0). A taken operator calls for its right operand with the minimum it sets,
+// and on return the three are wrapped in a c.
+namespace calc {
+struct Operand;
+struct Op;
+struct Join;
+struct Operand : Span {
+  static constexpr auto rule =
+      span(range('0', '9'), matched >> leaf(K::word) >> go<Op>(), no_match >> leaf(K::missing) >> go<Op>(), end >> leaf(K::missing) >> go<Op>());
+};
+struct Op : Infix {
+  static constexpr ByteSet boundary = range('a', 'z');
+  static constexpr auto rule = infix(frame(0), operators(right("=", 1), left("<", 2), left("in", 2), left("<<", 3), left("+", 4), left("-", 4), left("*", 5)),
+                                     taken >> leaf(K::rest) >> precedence(frame(0)) >> call<Operand, Join>(), no_match >> ret());
+};
+struct Join : Take {
+  static constexpr auto rule = take(0u, done >> wrap(K::c, 3) >> go<Op>(), end >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Operand, Op, Join>();
+}  // namespace calc
+
+std::string calculated(std::string_view input, std::uint32_t* at = nullptr) {
+  Workspace ws;
+  Tree tree;
+  const Result r = parse_tree<calc::grammar>(input, ws, tree);
+  EXPECT_TRUE(r.completed());
+  if (at != nullptr) *at = r.position;
+  return shape(tree, tree.root());
+}
+
+TEST(Infix, AHigherPrecedenceBindsTighter) {
+  EXPECT_EQ(calculated("1+2*3"), "root(c(word rest c(word rest word)))");
+  EXPECT_EQ(calculated("1*2+3"), "root(c(c(word rest word) rest word))");
+  EXPECT_EQ(calculated("1<2+3*4"), "root(c(word rest c(word rest c(word rest word))))");
+}
+
+TEST(Infix, LeftAssociativeOperatorsGroupFromTheLeft) {
+  EXPECT_EQ(calculated("1-2-3"), "root(c(c(word rest word) rest word))");
+  EXPECT_EQ(calculated("1+2-3+4"), "root(c(c(c(word rest word) rest word) rest word))");
+}
+
+TEST(Infix, RightAssociativeOperatorsGroupFromTheRight) {
+  EXPECT_EQ(calculated("1=2=3"), "root(c(word rest c(word rest word)))");
+  EXPECT_EQ(calculated("1=2+3=4"), "root(c(word rest c(c(word rest word) rest word)))");
+}
+
+TEST(Infix, TakesTheLongestOperator) {
+  Workspace ws;
+  Tree tree;
+  parse_tree<calc::grammar>("1<<2<3", ws, tree);
+  EXPECT_EQ(shape(tree, tree.root()), "root(c(c(word rest word) rest word))");
+  const std::uint32_t inner = tree[tree[tree.root()].first_child].first_child;
+  EXPECT_EQ(tree.text(tree[tree[inner].first_child].next_sibling), "<<");
+}
+
+TEST(Infix, AnOperatorEndingInTheBoundaryNeedsABreakAfterIt) {
+  EXPECT_EQ(calculated("1in2"), "root(c(word rest word))");
+  std::uint32_t at = 0;
+  EXPECT_EQ(calculated("1inx", &at), "root(word)");
+  EXPECT_EQ(at, 1u);
+}
+
+TEST(Infix, NoOperatorConsumesNothing) {
+  std::uint32_t at = 0;
+  EXPECT_EQ(calculated("1", &at), "root(word)");
+  EXPECT_EQ(at, 1u);
+  EXPECT_EQ(calculated("1?2", &at), "root(word)");
+  EXPECT_EQ(at, 1u);
+  EXPECT_EQ(calculated("1+", &at), "root(c(word rest missing))");
+  EXPECT_EQ(at, 2u);
+}
+
+TEST(Infix, TheWriterWritesOperatorTreesBack) {
+  for (const std::string_view input : {"1", "", "1+2*3", "1*2+3", "1-2-3", "1=2=3", "1=2+3=4", "1<<2<3", "1in2", "1+", "+", "1<2+3*4"}) {
+    Workspace ws;
+    Tree tree;
+    const Result r = parse_tree<calc::grammar>(input, ws, tree);
+    std::string out;
+    EXPECT_TRUE(write<calc::grammar>(tree, ws, out)) << input;
+    EXPECT_EQ(out, input.substr(0, r.position));
+  }
+}
+
+TEST(Infix, TheWriterRefusesAnOperatorBelowTheMinimum) {
+  // 1+(2-3) with left-associative + and -: the parse would group (1+2)-3, so no parse yields this tree.
+  Tree tree;
+  TreeBuilder b(tree, "1+2-3", 100);
+  b.leaf(static_cast<std::uint16_t>(K::word), 0, 1);
+  b.leaf(static_cast<std::uint16_t>(K::rest), 1, 2);
+  b.leaf(static_cast<std::uint16_t>(K::word), 2, 3);
+  b.leaf(static_cast<std::uint16_t>(K::rest), 3, 4);
+  b.leaf(static_cast<std::uint16_t>(K::word), 4, 5);
+  b.wrap(static_cast<std::uint16_t>(K::c), 3);
+  b.wrap(static_cast<std::uint16_t>(K::c), 3);
+  b.finish(5);
+  Workspace ws;
+  std::string out;
+  EXPECT_FALSE(write<calc::grammar>(tree, ws, out));
+}
+
+TEST(Infix, TheWriterRefusesAnOperatorNotInTheTable) {
+  Tree tree;
+  TreeBuilder b(tree, "1%2", 100);
+  b.leaf(static_cast<std::uint16_t>(K::word), 0, 1);
+  b.leaf(static_cast<std::uint16_t>(K::rest), 1, 2);
+  b.leaf(static_cast<std::uint16_t>(K::word), 2, 3);
+  b.wrap(static_cast<std::uint16_t>(K::c), 3);
+  b.finish(3);
+  Workspace ws;
+  std::string out;
+  EXPECT_FALSE(write<calc::grammar>(tree, ws, out));
+}
+
 TEST(Limits, TheReturnDepthStopsTheParseAndSaysWhere) {
   Result res;
   Limits limits;

@@ -4,6 +4,18 @@ Newest first.
 
 ## 2027-01-02
 
+- Infix (decision 51): the `Infix` state, `infix()`, `operators()`, `left()`,
+  `right()`, the outcome `taken`, the action `precedence(reg)`, `run_infix` in
+  the engine, the writer's operator check and replay, the check
+  `precedence_outside_taken` with its compile-fail case, and the guide and
+  design section 5. Tests from the design's section 5: precedence, left and
+  right associativity, the longest operator, the boundary, no_match consuming
+  nothing, round trips, and the writer refusing an operator below the minimum
+  or not in the table.
+  Gates, on the laptop: `./build/parsetree_tests` 88 of 88; the compile-time
+  checks reject each of 11 faults; `tools/ci.sh check` and `tools/ci.sh package` pass.
+  On corvus-saturn, GCC 14.2, Release with warnings as errors: 87 passed, 1
+  skipped (the fetched suite is absent there).
 - Frames copied with a constant count (853d7a9): GCC 14 at -O3 reported an
   out-of-bounds copy, and the hosted release builds had failed on it since the
   frame registers commit. Reproduced and cured on corvus-mars with GCC 14.2
