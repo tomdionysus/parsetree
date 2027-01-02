@@ -313,3 +313,25 @@ Without casts, `sizeof` of a type name, compound literals and string literals.
 - Gates, on the laptop: `./build/parsetree_tests` 114 of 114; `tools/ci.sh check`
   (39 files with the header block, 38 formatted); `tools/ci.sh package`. GCC and
   the sanitizers: the hosted CI only, after the push.
+- The hosted CI passed on 9fb0f96, all nine jobs.
+
+## C99: string literals and character constants (2027-01-02)
+
+Seven more states in `plugins/c99/include/parsetree/plugins/c99.h` (25 in all):
+strings (6.4.5) with adjacent literals as one node, character constants
+(6.4.4.4), the escape sequences, and universal character names in identifiers
+(6.4.3). A literal's opening quote, with its prefix, is a `quote` leaf.
+
+- Two designs were refused by the reversibility checks before this one, both for
+  the writer's one event of lookahead. First: `"` and `L"` each opening a
+  `string` node, telling them apart by the leaf after. Second: a node per
+  literal, adjacent ones joined by `wrap(string, 2)`; after `"a"` the writer
+  could not tell a joined literal from the next argument, the comma being in no
+  leaf. The third puts both quotes in one arm with a leaf holding which it was.
+- `docs/writing-a-plugin.md` said outcomes may differ "somewhere" in the events
+  that follow. That was wrong: only the first event is compared. Corrected.
+- Tests: 6 added (17 for the plugin), expected trees written from the standard
+  before the first run of this design; all passed on the first run.
+- Gates, on the laptop: `./build/parsetree_tests` 120 of 120; `tools/ci.sh check`
+  (39 files, 38 formatted); `tools/ci.sh package`. GCC and the sanitizers: the
+  hosted CI only, after the push.

@@ -378,8 +378,13 @@ tree's events instead of bytes. That works only when two things are true:
    - `Value` once closed a setting with no leaf at the end of the input, and a
      setting with no `=` at all looked the same.
 
-   The check looks ahead through the events that follow, so outcomes differ as
-   long as their events differ somewhere.
+   The writer looks one event ahead. An outcome that sends no event of its own
+   is judged by the first event that follows it, however many states later;
+   only that first event is compared. Two outcomes that open the same kind and
+   differ in the leaf after it are refused. So are an outcome that sends a
+   node and one that sends nothing where the same node may come next: after
+   `"a"`, a second string that joins the first and a second string that is the
+   next argument, past a comma held in no leaf, look the same.
 
    The fixes used here:
    - Let the byte be trivia, as `Line`'s skip takes the line end.

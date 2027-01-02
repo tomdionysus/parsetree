@@ -24,9 +24,10 @@ namespace {
 using namespace parsetree;
 namespace c99 = parsetree::plugins::c99;
 
-constexpr std::array<const char*, 28> names = {"id",    "num",     "pre",      "post",  "op",     "acc",     "q",     "paren", "sub", "args",
-                                               "unary", "postfix", "index",    "call",  "member", "bin",     "cond",  "stmt",  "err", "miss",
-                                               "mname", "mcolon",  "unclosed", "stray", "trunc",  "partial", "colon", "null"};
+constexpr std::array<const char*, 34> names = {"id",   "num",    "pre",     "post",   "op",       "acc",    "q",     "paren",   "sub",
+                                               "args", "unary",  "postfix", "index",  "call",     "member", "bin",   "cond",    "stmt",
+                                               "err",  "miss",   "mname",   "mcolon", "unclosed", "stray",  "trunc", "partial", "colon",
+                                               "null", "string", "char",    "quote",  "chars",    "inval",  "unterm"};
 
 void render(const Tree& tree, std::uint32_t n, std::string& out) {
   const Node& node = tree[n];
@@ -76,6 +77,12 @@ TEST(C99, ExpressionStatements) {
 TEST(C99, Identifiers) {
   EXPECT_EQ(parse("_a1;"), "(stmt id'_a1')");
   EXPECT_EQ(parse("sizeofa;"), "(stmt id'sizeofa')");
+}
+
+// 6.4.3: a universal character name may stand in an identifier.
+TEST(C99, UniversalCharacterNamesInIdentifiers) {
+  EXPECT_EQ(parse("a\\u00e9b;"), "(stmt id'a\\u00e9b')");
+  EXPECT_EQ(parse("\\U0001F600;"), "(stmt id'\\U0001F600')");
 }
 
 // 6.4.8: a preprocessing number takes a sign only after e, E, p or P.
@@ -168,6 +175,66 @@ TEST(C99, Parenthesised) {
   EXPECT_EQ(parse("(a + b) * c;"), "(stmt (bin (paren (bin id'a' op'+' id'b')) op'*' id'c'))");
   EXPECT_EQ(parse("((a));"), "(stmt (paren (paren id'a')))");
   EXPECT_EQ(parse("(a, b)[i];"), "(stmt (index (paren (bin id'a' op',' id'b')) (sub id'i')))");
+}
+
+// 6.4.5: a string literal, wide with the prefix L; 6.4.4.4: its escape sequences.
+TEST(C99, StringLiterals) {
+  EXPECT_EQ(parse("\"abc\";"), "(stmt (string quote'\"' chars'abc'))");
+  EXPECT_EQ(parse("\"\";"), "(stmt (string quote'\"' chars''))");
+  EXPECT_EQ(parse("L\"abc\";"), "(stmt (string quote'L\"' chars'abc'))");
+  EXPECT_EQ(parse("\"a\\n\\\"b\\\\\";"), "(stmt (string quote'\"' chars'a\\n\\\"b\\\\'))");
+  EXPECT_EQ(parse("\"\\'\\?\\a\\b\\f\\r\\t\\v\\0\\177\\x1F\\u00e9\\U0001F600\";"),
+            "(stmt (string quote'\"' chars'\\'\\?\\a\\b\\f\\r\\t\\v\\0\\177\\x1F\\u00e9\\U0001F600'))");
+  EXPECT_EQ(parse("\"it's\";"), "(stmt (string quote'\"' chars'it's'))");
+  EXPECT_EQ(parse("\"a; b\";"), "(stmt (string quote'\"' chars'a; b'))");
+}
+
+// 5.1.1.2, phase 6, and 6.4.5p4: adjacent literals are one string, wide or not.
+TEST(C99, AdjacentStringLiteralsAreOneString) {
+  EXPECT_EQ(parse("\"a\" \"b\";"), "(stmt (string quote'\"' chars'a' quote'\"' chars'b'))");
+  EXPECT_EQ(parse("\"a\"\n  L\"b\"\"c\";"), "(stmt (string quote'\"' chars'a' quote'L\"' chars'b' quote'\"' chars'c'))");
+  EXPECT_EQ(parse("f(\"a\" \"b\", \"c\");"), "(stmt (call id'f' (args (string quote'\"' chars'a' quote'\"' chars'b') (string quote'\"' chars'c'))))");
+}
+
+// 6.4.4.4: a character constant holds one or more characters, and is wide with the prefix L.
+TEST(C99, CharacterConstants) {
+  EXPECT_EQ(parse("'a';"), "(stmt (char quote''' chars'a'))");
+  EXPECT_EQ(parse("L'a';"), "(stmt (char quote'L'' chars'a'))");
+  EXPECT_EQ(parse("'ab';"), "(stmt (char quote''' chars'ab'))");
+  EXPECT_EQ(parse("'\\'';"), "(stmt (char quote''' chars'\\''))");
+  EXPECT_EQ(parse("'\\0';"), "(stmt (char quote''' chars'\\0'))");
+  EXPECT_EQ(parse("'\\x41';"), "(stmt (char quote''' chars'\\x41'))");
+  EXPECT_EQ(parse("'\"';"), "(stmt (char quote''' chars'\"'))");
+}
+
+// A.2.1: a string and a character constant are primary expressions; L alone is an identifier.
+TEST(C99, LiteralsAreOperands) {
+  EXPECT_EQ(parse("\"abc\"[0];"), "(stmt (index (string quote'\"' chars'abc') (sub num'0')))");
+  EXPECT_EQ(parse("sizeof \"abc\";"), "(stmt (unary pre'sizeof' (string quote'\"' chars'abc')))");
+  EXPECT_EQ(parse("f(\"%d\\n\", 'x');"), "(stmt (call id'f' (args (string quote'\"' chars'%d\\n') (char quote''' chars'x'))))");
+  EXPECT_EQ(parse("a = 'b' + 1;"), "(stmt (bin id'a' op'=' (bin (char quote''' chars'b') op'+' num'1')))");
+  EXPECT_EQ(parse("L;"), "(stmt id'L')");
+  EXPECT_EQ(parse("La + L;"), "(stmt (bin id'La' op'+' id'L'))");
+  EXPECT_EQ(parse("L"), "(stmt id'L' unclosed'')");
+}
+
+// A literal holds what 6.4.5 and 6.4.4.4 allow; the rest, up to the closing quote, is invalid. A line end
+// before the quote leaves it unterminated, and the end of input truncated.
+TEST(C99, BadLiterals) {
+  EXPECT_EQ(parse("\"a\\qb\";"), "(stmt (string quote'\"' chars'a' inval'\\qb'))");
+  EXPECT_EQ(parse("\"a\\xg\";"), "(stmt (string quote'\"' chars'a' inval'\\xg'))");
+  EXPECT_EQ(parse("\"abc"), "(stmt (string quote'\"' chars'abc' trunc'') unclosed'')");
+  EXPECT_EQ(parse("\"abc\n;"), "(stmt (string quote'\"' chars'abc' unterm''))");
+  EXPECT_EQ(parse("\"abc\\"), "(stmt (string quote'\"' chars'abc' inval'\\' trunc'') unclosed'')");
+  EXPECT_EQ(parse("\"a\\q\n;"), "(stmt (string quote'\"' chars'a' inval'\\q' unterm''))");
+  EXPECT_EQ(parse("'';"), "(stmt (char quote''' miss''))");
+  EXPECT_EQ(parse("L'';"), "(stmt (char quote'L'' miss''))");
+  EXPECT_EQ(parse("'a"), "(stmt (char quote''' chars'a' trunc'') unclosed'')");
+  EXPECT_EQ(parse("'a\n;"), "(stmt (char quote''' chars'a' unterm''))");
+  EXPECT_EQ(parse("'\\q';"), "(stmt (char quote''' miss'' inval'\\q'))");
+  EXPECT_EQ(parse("'a\\q';"), "(stmt (char quote''' chars'a' inval'\\q'))");
+  EXPECT_EQ(parse("'"), "(stmt (char quote''' partial'' trunc'') unclosed'')");
+  EXPECT_EQ(parse("L \"a\";"), "(stmt (err id'L' stray'\"a\"'))");
 }
 
 // What is not an expression is kept, in error nodes, and the statement goes on.

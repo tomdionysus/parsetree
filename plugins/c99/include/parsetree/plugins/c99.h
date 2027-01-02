@@ -8,8 +8,15 @@
 #pragma once
 
 // C99 (ISO/IEC 9899:1999), preprocessed source, as a parsetree grammar. This is the hard slice, in progress:
-// so far expressions (Annex A.2.1) as expression statements, without casts, sizeof of a type name, string
-// literals and compound literals, which need declarations. Nothing here is complete C.
+// so far expressions (Annex A.2.1) as expression statements, without casts, sizeof of a type name and
+// compound literals, which need declarations. Nothing here is complete C.
+//
+// A string is a node holding its literals, since adjacent literals are one primary expression (5.1.1.2,
+// phase 6). Each literal is a quote leaf, its opening quote with the prefix if it has one, and a characters
+// leaf: what stands between the quotes, up to the first byte 6.4.5 does not allow there, a bad escape or a
+// line end. From that byte to the closing quote is an invalid leaf. A quote missing at a line end is an
+// empty unterminated leaf, and one missing at the end of input an empty truncated leaf. A character
+// constant is built the same way; an empty one holds a missing leaf.
 //
 // Precedence, the higher binding tighter: comma 1, assignment 2 (right), conditional 3 (right), || 4, && 5,
 // | 6, ^ 7, & 8, equality 9, relational 10, shift 11, additive 12, multiplicative 13. A unary operand is
@@ -53,18 +60,25 @@ enum class Kind : std::uint16_t {
   partial,
   colon,
   null_statement,
+  string,
+  character_constant,
+  quote,
+  characters,
+  invalid,
+  unterminated,
 };
 
 }  // namespace parsetree::plugins::c99
 
 template <>
 struct parsetree::KindNames<parsetree::plugins::c99::Kind> {
-  static constexpr std::array<std::string_view, 28> names{
+  static constexpr std::array<std::string_view, 34> names{
       "identifier", "constant",      "prefix_operator", "postfix_operator", "binary_operator", "accessor",
       "question",   "parenthesised", "subscript",       "arguments",        "unary",           "postfix",
       "index",      "call",          "member",          "binary",           "conditional",     "expression_statement",
       "error",      "missing",       "missing_name",    "missing_colon",    "unclosed",        "stray",
-      "truncated",  "partial",       "colon",           "null_statement"};
+      "truncated",  "partial",       "colon",           "null_statement",   "string",          "character_constant",
+      "quote",      "characters",    "invalid",         "unterminated"};
 };
 
 namespace parsetree::plugins::c99 {
@@ -76,7 +90,20 @@ inline constexpr ByteSet digit = range('0', '9');
 // 6.4.2.1, with every byte of 0x80 and above let in (the design, section 12).
 inline constexpr ByteSet first = range('a', 'z') | range('A', 'Z') | bytes("_") | range(0x80, 0xff);
 inline constexpr ByteSet word = first | digit;
-inline constexpr auto name = sequence(first, zero_or_more(word));
+inline constexpr ByteSet hex = digit | range('a', 'f') | range('A', 'F');
+// 6.4.3, a universal character name.
+inline constexpr auto universal = either(sequence("\\u", hex, hex, hex, hex), sequence("\\U", hex, hex, hex, hex, hex, hex, hex, hex));
+inline constexpr auto name = sequence(either(first, universal), zero_or_more(either(word, universal)));
+// 6.4.4.4, an escape sequence: simple, octal (its further digits are plain characters here), hexadecimal,
+// or a universal character name.
+inline constexpr auto escape = either(sequence("\\", bytes("'\"?\\abfnrtv01234567")), sequence("\\x", one_or_more(hex)), universal);
+// 6.4.5, an s-char-sequence, which may be empty, and 6.4.4.4, a c-char-sequence, which may not.
+inline constexpr auto string_characters = zero_or_more(either(~bytes("\"\\\n"), escape));
+inline constexpr auto constant_characters = one_or_more(either(~bytes("'\\\n"), escape));
+// What a literal cannot hold, up to its closing quote or the end of the line: a backslash takes the byte
+// after it, unless that is the line end.
+inline constexpr auto rest_of_string = one_or_more(either(~bytes("\"\\\n"), sequence("\\", optional(~bytes("\n")))));
+inline constexpr auto rest_of_constant = one_or_more(either(~bytes("'\\\n"), sequence("\\", optional(~bytes("\n")))));
 // 6.4.8, a preprocessing number: every constant that begins with a digit, or a point and a digit.
 inline constexpr auto number = sequence(either(digit, sequence(".", digit)), zero_or_more(either(sequence(bytes("eEpP"), bytes("+-")), word, ".")));
 
@@ -98,6 +125,13 @@ struct Colon;
 struct Conditional;
 struct Binary;
 struct Joined;
+struct String;
+struct StringClose;
+struct StringBad;
+struct StringNext;
+struct Character;
+struct CharacterClose;
+struct CharacterBad;
 
 // A.2.3, expression-statement, one after another; without its expression it is the null statement. The
 // expression is read with the comma's precedence.
@@ -118,14 +152,16 @@ struct Stray : Span {
 };
 
 // A.2.1, unary-expression and primary-expression: a prefix operator and its operand, a parenthesised
-// expression, or a name or constant. Every path from here leaves exactly one node.
+// expression, a string, a character constant, or a name or constant. Every path from here leaves exactly
+// one node.
 struct Operand : Match {
   static constexpr auto skip = space;
   static constexpr ByteSet boundary = word;
   static constexpr auto rule =
       match(on("(") >> open(Kind::parenthesised) >> set(frame(0), 1) >> call<Operand, ParenClose>(),
             on("++", "--", "&", "*", "+", "-", "~", "!", "sizeof") >> leaf(Kind::prefix_operator) >> set(frame(0), 14) >> call<Operand, Prefixed>(),
-            no_match >> go<Name>(), end >> go<Name>());
+            on("\"", "L\"") >> open(Kind::string) >> leaf(Kind::quote) >> go<String>(),
+            on("'", "L'") >> open(Kind::character_constant) >> leaf(Kind::quote) >> go<Character>(), no_match >> go<Name>(), end >> go<Name>());
 };
 struct Prefixed : Take {
   static constexpr auto rule = take(0u, done >> wrap(Kind::unary, 2) >> go<Question>(), end >> stop());
@@ -144,6 +180,39 @@ struct Constant : Pattern {
   static constexpr auto skip = space;
   static constexpr auto rule = pattern(number, matched >> leaf(Kind::constant) >> go<Postfix>(), no_match >> leaf(Kind::missing) >> go<Postfix>(),
                                        end >> leaf(Kind::partial) >> go<Postfix>());
+};
+
+// 6.4.5, a string literal after its opening quote. The content may be empty, so the pattern always matches.
+struct String : Pattern {
+  static constexpr auto rule =
+      pattern(string_characters, matched >> leaf(Kind::characters) >> go<StringClose>(), no_match >> go<StringClose>(), end >> go<StringClose>());
+};
+struct StringClose : Match {
+  static constexpr auto rule = match(on("\"") >> go<StringNext>(), no_match >> go<StringBad>(), end >> leaf(Kind::truncated) >> go<StringNext>());
+};
+// At a line end there is nothing to take, and the literal ends there without its quote.
+struct StringBad : Pattern {
+  static constexpr auto rule =
+      pattern(rest_of_string, matched >> leaf(Kind::invalid) >> go<StringClose>(), no_match >> leaf(Kind::unterminated) >> go<StringNext>(), end >> stop());
+};
+// 5.1.1.2, phase 6: the literals that follow belong to the same string.
+struct StringNext : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule =
+      match(on("\"", "L\"") >> leaf(Kind::quote) >> go<String>(), no_match >> close() >> go<Postfix>(), end >> close() >> go<Postfix>());
+};
+// 6.4.4.4, a character constant after its opening quote.
+struct Character : Pattern {
+  static constexpr auto rule = pattern(constant_characters, matched >> leaf(Kind::characters) >> go<CharacterClose>(),
+                                       no_match >> leaf(Kind::missing) >> go<CharacterClose>(), end >> leaf(Kind::partial) >> go<CharacterClose>());
+};
+struct CharacterClose : Match {
+  static constexpr auto rule =
+      match(on("'") >> close() >> go<Postfix>(), no_match >> go<CharacterBad>(), end >> leaf(Kind::truncated) >> close() >> go<Postfix>());
+};
+struct CharacterBad : Pattern {
+  static constexpr auto rule = pattern(rest_of_constant, matched >> leaf(Kind::invalid) >> go<CharacterClose>(),
+                                       no_match >> leaf(Kind::unterminated) >> close() >> go<Postfix>(), end >> stop());
 };
 
 // A.2.1, postfix-expression: each suffix wraps what stands before it.
@@ -218,6 +287,7 @@ struct Joined : Take {
 inline constexpr auto grammar =
     parsetree::grammar<Kind, states::Statement, states::StatementEnd, states::Stray, states::Operand, states::Prefixed, states::ParenClose, states::Name,
                        states::Constant, states::Postfix, states::SubscriptClose, states::ArgumentFirst, states::ArgumentNext, states::Member, states::Question,
-                       states::Colon, states::Conditional, states::Binary, states::Joined>();
+                       states::Colon, states::Conditional, states::Binary, states::Joined, states::String, states::StringClose, states::StringBad,
+                       states::StringNext, states::Character, states::CharacterClose, states::CharacterBad>();
 
 }  // namespace parsetree::plugins::c99

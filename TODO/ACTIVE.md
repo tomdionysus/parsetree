@@ -30,13 +30,18 @@ replaying it (section 7):
    (decision 21), tests from the standard's Annex A grammar.
    Built and pushed: expressions (Annex A.2.1) as expression statements, in
    `plugins/c99/`, with 11 tests from 6.5 and A.2.1 (gates in `COMPLETED.md`).
-   Not in it yet, since they need declarations: casts, `sizeof` of a type
-   name, compound literals; and string and character literals, which need
-   only states. Stated deviation: the left of an assignment may be any
-   expression. Next, in order: string and character literals (6.4.4.4,
-   6.4.5); declarations with the symbol table (specifiers, declarators,
-   typedef names), then casts and `sizeof (type)`; statements and function
-   definitions; then the open question below.
+   Also built and pushed: string literals and character constants (6.4.5,
+   6.4.4.4) and universal character names in identifiers (6.4.3), 17 tests in
+   all. Not in it yet, since they need declarations: casts, `sizeof` of a type
+   name, compound literals. Stated deviation: the left of an assignment may
+   be any expression. Next, in order: declarations with the symbol table
+   (specifiers, declarators, typedef names), then casts and `sizeof (type)`;
+   statements and function definitions; then the open question below.
+   The shape of a string, `string(quote characters quote characters ...)`,
+   was forced by the writer's one event of lookahead: two designs were refused
+   first (a node per prefix, then a `wrap` joining adjacent literals; see
+   `COMPLETED.md`). A `wrap` whose count is a register would also have given a
+   flat string without the quote leaf: a second case for the open question.
    Findings so far (worked out, not yet built, so not decisions):
    - The writer needs a name in the tree before a lookup decides, so a name's
      leaf is emitted before the kind of the node around it is known. Nodes are
@@ -119,8 +124,8 @@ designed. The maintainer has yet to read the design, which decisions 51 and 52
 have since changed (`lookup` is an action, not a state; the run-time table is a
 hash), and has set the speed target (decision 42). The hosted CI passed on
 symbol tables (0dd0706) and on the layout commit (d689199), all nine jobs each;
-the run on the C99 expressions commit is to be checked (GCC was not run on it
-before the push). Argus 0.2.0-rc.3 is connected; its
+on the C99 expressions commit (9fb0f96) likewise; the run on the string
+literals commit is to be checked (GCC was not run on it before the push). Argus 0.2.0-rc.3 is connected; its
 session owes nothing.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
