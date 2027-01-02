@@ -74,16 +74,14 @@ next gains are smaller. Known weakness: the cache is on the stack at about
 320 bytes a state (7 KB for JSON); a grammar of C99's size wants it in the
 workspace instead.
 
-**Decision 46 is done** (detail in `TODO/COMPLETED.md`): `grammar<>()` is
-split into separate constant evaluations, and a proxy of 307 states builds
-within Clang's and GCC's defaults with at least twice the margin. **In progress: the
-C99 plugin**, the hard slice first (the typedef ambiguity, declarators,
+**In progress: the C99 plugin**, the hard slice first (the typedef ambiguity, declarators,
 precedence). It needs the rest of the design's instruction set (sections 3, 4,
 5, 6 and 9), none of it built yet. In order, each with its tests from the
 design, the compile-time checks taught each new kind and action, and the writer
 replaying it (section 7):
-1. Frame registers: saved on `call`, restored on `ret` (section 3). First
-   read how registers work in `engine.h` now.
+1. Frame registers: saved on `call`, restored on `ret` (section 3). Now the
+   registers are one array in the engine's context (`Ctx::r`), and `call`
+   pushes only the resume state on the workspace's return stack.
 2. `compare`: a register against a register or a constant; outcomes `less`,
    `equal`, `greater`; consumes nothing.
 3. `wrap(kind, count)` in the events, the tree builder, the tree and the
@@ -99,9 +97,9 @@ replaying it (section 7):
    tests from the standard's Annex A grammar.
 
 Next, in order:
-0. After the plugins (decision 45): design tree editing.
-1. The other plugins (decision 44): C99, JavaScript, YAML. Speed work waits.
-2. Later, towards decision 42: the writer on the cluster, five runs a side; its
+1. The other plugins (decision 44): JavaScript, then YAML. Speed work waits.
+2. After the plugins (decision 45): design tree editing.
+3. Later, towards decision 42: the writer on the cluster, five runs a side; its
    cache into the workspace; then design section 10 (dispatch, trie layout,
    scanning), each general (decision 43) and kept only if measured to help.
 
