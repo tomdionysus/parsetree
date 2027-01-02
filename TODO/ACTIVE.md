@@ -61,11 +61,18 @@ replaying it (section 7):
      perhaps a flat string without the quote leaf (not planned; the string's
      shape is pushed and tested).
    **The design for declarations** (worked out 2027-01-02, nothing built, so
-   not decisions; it replaces every earlier finding on them). Read
-   `grammar.h` `Ahead` (line 998) and `step` (line 1051) first: what the
-   check can deduce about the bytes ahead was not yet read, and it decides
-   whether a `no_match` path that cannot in fact reach a key's arm is still
-   counted against it. `ActionKind::declare_from` exists: see what it is.
+   not decisions; it replaces every earlier finding on them).
+   `ActionKind::declare_from` exists and was not yet looked at: see what it
+   is before writing the name states.
+   - What the check knows of the bytes ahead (`grammar.h`, `Ahead` and
+     `step`, read 2027-01-02): after a key of a `Match`, anything; after its
+     `no_match`, the same set as before, narrowed only when every key is one
+     byte and none is in the boundary; after a `Pattern` matches, its follow
+     set; after its `no_match`, the set less its lone bytes; a `Take` of 0
+     passes the set through; a `Span` leaves the complement of its set. So
+     the `no_match` of a keyword `Match` is still weighed against every arm
+     after it, letters included: two paths that differ only in which keyword
+     did not match must differ by an event or a `Compare`.
    - Rules met, all from the engine as it is:
      - Every register action on a `call` arm sets the callee's frame. The
        caller's count is raised in the resume state, a `Take` of 0 (as
