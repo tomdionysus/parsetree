@@ -348,3 +348,4 @@ every case, and the writer's refusal of a wrong count.
 - Laptop, Clang: `./build/parsetree_tests` 128 of 128; `tools/ci.sh check` and
   `tools/ci.sh package` pass.
 - GCC and the sanitizers: not run before the push; the hosted CI is their gate.
+- The hosted CI passed on e59ebe2, all nine jobs.
