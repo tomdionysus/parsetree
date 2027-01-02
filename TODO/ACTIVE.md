@@ -22,11 +22,41 @@ replaying it (section 7):
 2. Done: `compare` (decision 49), `compare(r, with, less/equal/greater)`.
 3. Done: `wrap(kind, count)` (decision 50). **Next, not started in code:**
    `infix`, with the design below.
-   - `infix` (refinement (e) of the handoff): the taken transition is
-     like `leaf(op) >> precedence(frame(min)) >> call<Operand, After>`, where
-     `precedence(r)` stores the matched operator's right-hand minimum; the
-     writer looks the operator up from the leaf's text and checks it against
-     the minimum.
+   - `infix`, worked out, no code yet (record as decision 51 when built).
+     Why it is needed: precedence climbing must see an operator's precedence
+     before consuming it (no_match consumes nothing), which match then compare
+     cannot do; and per-level match states cannot refuse a longer operator
+     such as `<<=` at the `<<` level.
+     - Syntax: `struct Op : Infix { rule = infix(frame(0), operators(left("+",
+       4), right("=", 1), ...), taken >> leaf(K::op) >> precedence(frame(0)) >>
+       call<Operand, Join>(), no_match >> ret()); }`, with `Join` doing
+       `wrap(K::binary, 3)` and going back to `Op`. `Infix` has a `boundary`
+       like `Match` (for `in`, `instanceof`); no fold.
+     - grammar.h: `StateKind::infix`; `Tag::taken` and the outcome `taken`;
+       `ActionKind::precedence` with `precedence(Reg)` (a configuration error
+       outside an infix's taken arm; note_register it); `Op{text, prec,
+       right}`, `left()`, `right()`, `operators()`; an `InfixRule<NO, Arms...>`
+       {min reg, ops, arms} with a RuleTraits whose keys are NO;
+       chars_of/trie_of count the ops; `Key` gains `prec` and `rhs` (prec for
+       right, prec + 1 for left); `build_trie` gains a by-key flag so an infix
+       trie node holds the key's index; add_state stores the min register in
+       `compare_reg`, the boundary in `set`, an error for no operators.
+       fixed_outcomes 2; outcome_index taken 0, no_match 1; step: taken needs a
+       first byte of a key, after anything; no_match always possible, after
+       unchanged; no_match_outcome 1; text_kept: taken needs a leaf or one key;
+       consumes_nothing and may_stay: no_match.
+     - engine.h: `Ctx::rhs`; `run_infix` walks the trie as `walk` does, and
+       takes the longest key only if its prec is at least the min register,
+       else no_match with nothing consumed (at the end too); the precedence
+       action sets its register from `c.rhs`.
+     - writer.h: chosen by events as any state (taken begins with the op leaf,
+       no_match with a wrap or close). After taken, find the key from the
+       leaf's text (or the one key), fail unless prec is at least the
+       replayed min, write the key when there is no leaf, and replay
+       precedence from the key's rhs; token_of knows infix.
+     - Tests from section 5: `1+2*3`, `1*2+3`, `1-2-3` left, `a=b=c` right,
+       longest match with the boundary, no_match at the end, round trips, and
+       a writer refusal of a hand-built tree whose operator is below the min.
 4. Symbol tables: `declare(table, tag)`, `scope_push`, `scope_pop`, and
    `lookup` (one outcome per tag, then `not_found`). The table is a ternary
    search tree in the workspace with scopes (section 4), bounded by the

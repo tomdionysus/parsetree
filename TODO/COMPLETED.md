@@ -4,6 +4,11 @@ Newest first.
 
 ## 2027-01-02
 
+- Frames copied with a constant count (853d7a9): GCC 14 at -O3 reported an
+  out-of-bounds copy, and the hosted release builds had failed on it since the
+  frame registers commit. Reproduced and cured on corvus-mars with GCC 14.2
+  (78 of 78 run, the fetched suite skipped there); the hosted CI then passed in
+  all nine jobs.
 - Wrap (decision 50): the `wrap(kind, count)` action, the event, the tree
   builder's stackless wrap with `flag_wrapped`, the writer's wrapped nodes and
   wrap events, the check `kind_opened_and_wrapped` with its compile-fail case,
