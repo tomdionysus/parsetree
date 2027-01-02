@@ -288,7 +288,7 @@ TEST(Json, EveryInputTilesAndRoundTrips) {
 
 TEST(Json, TheTestDataTilesAndRoundTrips) {
   for (const char* name : {"dagda-library_tiny_fanout.json", "miach-sta-paths-i2s.json"}) {
-    std::ifstream file(std::string(PARSETREE_SOURCE_DIR) + "/parsetree/test/data/json/" + name, std::ios::binary);
+    std::ifstream file(std::string(PARSETREE_SOURCE_DIR) + "/plugins/json/test/data/" + name, std::ios::binary);
     ASSERT_TRUE(file) << name;
     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     EXPECT_TRUE(tiles(text)) << name;

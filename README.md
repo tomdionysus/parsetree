@@ -58,10 +58,10 @@ target_link_libraries(app PRIVATE parsetree::parsetree)
 | Path | Holds |
 | --- | --- |
 | `parsetree/include/parsetree/` | The library's headers |
-| `plugins/include/parsetree/plugins/` | The shipped plugins |
+| `plugins/<name>/` | A shipped plugin: its header under `include/parsetree/plugins/`, its tests and its test data. Each is a target and an install component of its own |
 | `docs/` | [Writing a plugin](docs/writing-a-plugin.md), [parsing in your own code](docs/parsing-in-your-own-code.md), and their example |
-| `parsetree/test/` | The tests: one binary, `parsetree_tests` |
-| `parsetree/test/data/` | Real files to parse, each under its own licence |
+| `parsetree/test/` | The library's own tests, which name no language. The plugins add theirs to the one binary, `parsetree_tests` |
+| `plugins/<name>/test/data/` | Real files to parse, each under its own licence ([the list](plugins/test-data.md)) |
 | `test/package/` | A consumer of the installed package |
 | `cmake/` | The package configuration |
 | `tools/` | `ci.sh` |

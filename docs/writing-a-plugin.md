@@ -9,7 +9,7 @@ is also one whose trees the writer can turn back into their source.
 The worked example is [`examples/settings.h`](examples/settings.h), a grammar for
 `name = value` files. `parsetree/test/docs_test.cpp` compiles it and runs it, so
 what this page says about it is tested. The JSON plugin,
-`plugins/include/parsetree/plugins/json.h`, is the full-sized example.
+`plugins/json/include/parsetree/plugins/json.h`, is the full-sized example.
 
 ## The parts
 
@@ -405,7 +405,14 @@ the example:
   inputs taken from the standard, good and bad.
 
 Bad input and input cut short matter most. JSON's tests run the
-JSONTestSuite's files; see `parsetree/test/json_test.cpp`.
+JSONTestSuite's files; see `plugins/json/test/`.
+
+A shipped plugin is a directory, `plugins/<name>/`, holding
+`include/parsetree/plugins/<name>.h`, `test/<subject>_test.cpp` and
+`test/data/`, and one line in `plugins/CMakeLists.txt`,
+`parsetree_add_plugin(<name>)`, which gives it its target, its install component
+and its place in the test binary. Nothing under `parsetree/` changes or is
+rebuilt for a new plugin, and nothing there may name it.
 
 ## What a plugin cannot do
 

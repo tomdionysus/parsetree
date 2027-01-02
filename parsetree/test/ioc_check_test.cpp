@@ -14,6 +14,9 @@
 // under tools/ and bench/main.cpp are composition roots, and the tests and fuzz targets are not the
 // library: none of them is searched. Comments
 // are not searched either: a comment naming getenv is not a call.
+//
+// Decision 53: nothing under parsetree/, its tests included, names a language. A language is a
+// directory under plugins/; they are read from there and listed nowhere.
 
 #include <gtest/gtest.h>
 
@@ -91,10 +94,8 @@ std::string strip_comments(const std::string& text) {
   return out;
 }
 
-bool under(const std::string& relative, const std::string& directory) { return relative.rfind(directory, 0) == 0; }
-
 // Every file of the library and the plugins, by repository-relative path: the tests (and their
-// data) and the fuzz targets left out.
+// data) and the fuzz targets left out, the library's and each plugin's.
 std::vector<std::string> library_files(const std::filesystem::path& root, std::initializer_list<const char*> tops = {"parsetree", "plugins"}) {
   std::vector<std::string> out;
   for (const auto* top : tops) {
@@ -102,7 +103,7 @@ std::vector<std::string> library_files(const std::filesystem::path& root, std::i
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root / top)) {
       if (!entry.is_regular_file()) continue;
       const auto relative = entry.path().lexically_relative(root).generic_string();
-      if (under(relative, "parsetree/test/") || under(relative, "parsetree/fuzz/")) continue;
+      if (relative.find("/test/") != std::string::npos || relative.find("/fuzz/") != std::string::npos) continue;
       out.push_back(relative);
     }
   }
@@ -171,4 +172,56 @@ TEST(Layout, TheLibraryIsHeaderOnly) {
     if (has_suffix(relative, ".cpp") || has_suffix(relative, ".cc") || has_suffix(relative, ".c")) report += relative + "\n";
   }
   EXPECT_TRUE(report.empty()) << "the library and the plugins are headers only:\n" << report;
+}
+
+namespace {
+
+bool word_byte(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; }
+
+// Whether text, already in lower case, holds name as a whole word.
+bool holds_word(const std::string& text, const std::string& name) {
+  for (std::size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1)) {
+    const bool starts = at == 0 || !word_byte(text[at - 1]);
+    const bool ends = at + name.size() == text.size() || !word_byte(text[at + name.size()]);
+    if (starts && ends) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST(Layout, AWordIsFoundWholeAndNotInsideAnother) {
+  EXPECT_TRUE(holds_word("as abc does", "abc"));
+  EXPECT_TRUE(holds_word("abc", "abc"));
+  EXPECT_TRUE(holds_word("the \"abc\" one", "abc"));
+  EXPECT_FALSE(holds_word("xabc abcd abc_d 1abc", "abc"));
+}
+
+TEST(Layout, TheCoreNamesNoLanguage) {
+  const std::filesystem::path root(PARSETREE_SOURCE_DIR);
+  std::vector<std::string> languages;
+  for (const auto& entry : std::filesystem::directory_iterator(root / "plugins")) {
+    if (entry.is_directory()) languages.push_back(entry.path().filename().string());
+  }
+  ASSERT_FALSE(languages.empty()) << "no plugin directory was found under " << root;
+  // Put together here, so that this file does not hold the text it looks for.
+  const std::string header = std::string("parsetree/") + "plugins/";
+  std::size_t files = 0;
+  std::string report;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "parsetree")) {
+    if (!entry.is_regular_file()) continue;
+    ++files;
+    const auto relative = entry.path().lexically_relative(root).generic_string();
+    std::ifstream in(entry.path(), std::ios::binary);
+    std::string line;
+    for (int number = 1; std::getline(in, line); ++number) {
+      std::transform(line.begin(), line.end(), line.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c); });
+      if (line.find(header) != std::string::npos) report += relative + ":" + std::to_string(number) + ": a plugin's header\n";
+      for (const auto& language : languages) {
+        if (holds_word(line, language)) report += relative + ":" + std::to_string(number) + ": " + language + "\n";
+      }
+    }
+  }
+  ASSERT_GT(files, 0u) << "no file was found under parsetree/ in " << root;
+  EXPECT_TRUE(report.empty()) << "nothing under parsetree/ may name a language or include a plugin:\n" << report;
 }

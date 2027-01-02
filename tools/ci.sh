@@ -40,7 +40,7 @@ configure() {
 # there is nothing to list, and a check of no files would pass. The test data is other people's and
 # other projects' source, kept byte for byte: neither header block nor format.
 sources() {
-  files=$(git ls-files "$@" ':!:parsetree/test/data/*') || files=""
+  files=$(git ls-files "$@" ':!:plugins/*/test/data/*') || files=""
   if [ -z "$files" ]; then
     echo "check: git lists no source in $top, so nothing would be checked" >&2
     exit 1
@@ -107,10 +107,28 @@ case "$step" in
     rm -rf "$out/package"
     cmake -S "$top" -B "$out/package/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/package/prefix"
     cmake --build "$out/package/build" -j "$jobs"
-    cmake --install "$out/package/build"
+    # The library and the one plugin the consumer names, each by its component: nothing else is installed.
+    cmake --install "$out/package/build" --component core
+    cmake --install "$out/package/build" --component json
     cmake -S "$top/test/package" -B "$out/package/consumer" -G Ninja -DCMAKE_PREFIX_PATH="$out/package/prefix" -DPARSETREE_EXPECTED_VERSION="$version"
     cmake --build "$out/package/consumer"
     "$out/package/consumer/consumer" "$version"
+    # The library alone holds no plugin: the same consumer, which names one, must not configure against it.
+    cmake --install "$out/package/build" --component core --prefix "$out/package/core"
+    if find "$out/package/core" -path '*plugins*' | grep -q .; then
+      echo "package: the core component installed a plugin" >&2
+      exit 1
+    fi
+    if cmake -S "$top/test/package" -B "$out/package/refused" -G Ninja -DCMAKE_PREFIX_PATH="$out/package/core" -DPARSETREE_EXPECTED_VERSION="$version" >"$out/package/refused.log" 2>&1; then
+      echo "package: a consumer naming a plugin configured against the library alone" >&2
+      exit 1
+    fi
+    if ! grep -q 'parsetree_FOUND to FALSE' "$out/package/refused.log"; then
+      echo "package: the consumer was refused, but not for the plugin it lacks:" >&2
+      cat "$out/package/refused.log" >&2
+      exit 1
+    fi
+    echo "package: the library installs alone, and a plugin only where it is named"
     ;;
   coverage)
     fetch
@@ -120,7 +138,7 @@ case "$step" in
     ignore=inconsistent,inconsistent,mismatch,negative,unused,empty
     lcov --quiet --capture --directory "$out/coverage" --ignore-errors "$ignore" --output-file "$out/all.info"
     lcov --quiet --extract "$out/all.info" "$top/parsetree/*" "$top/plugins/*" --ignore-errors "$ignore" --output-file "$out/library.info"
-    lcov --quiet --remove "$out/library.info" "$top/parsetree/test/*" "$top/parsetree/fuzz/*" --ignore-errors "$ignore" --output-file "$out/coverage.info"
+    lcov --quiet --remove "$out/library.info" "$top/parsetree/test/*" "$top/parsetree/fuzz/*" "$top/plugins/*/test/*" "$top/plugins/*/fuzz/*" --ignore-errors "$ignore" --output-file "$out/coverage.info"
     rm "$out/all.info" "$out/library.info"
     lcov --summary "$out/coverage.info" --ignore-errors "$ignore"
     ;;

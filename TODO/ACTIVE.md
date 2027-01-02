@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 53.
+2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 54.
 
 Done and pushed, with gates in `TODO/COMPLETED.md`: the engine, tree, writer,
 grammar builder, the compile-time checks (decisions 36 to 39, 46), the pattern
@@ -28,12 +28,13 @@ replaying it (section 7):
    ambiguities differ in depth. One seek question is open, below.
 6. **Next: the C99 hard slice itself**: preprocessed source, strict C99
    (decision 21), tests from the standard's Annex A grammar. A first
-   increment of `plugins/include/parsetree/plugins/c99.h` is written and not
+   increment of `plugins/c99/include/parsetree/plugins/c99.h` is written and not
    committed: expressions (Annex A.2.1) as expression statements, without
    casts, `sizeof` of a type name, string literals and compound literals. It
    has never been compiled and has no tests; nothing about it is known to
-   work. Next: compile it, write its tests from A.2.1 (where they go waits on
-   decision 53's reading), then declarations.
+   work. Next: compile it, write its tests from A.2.1 in `plugins/c99/test/`,
+   add `parsetree_add_plugin(c99)` to `plugins/CMakeLists.txt`, then
+   declarations.
    Findings so far (worked out, not yet built, so not decisions):
    - The writer needs a name in the tree before a lookup decides, so a name's
      leaf is emitted before the kind of the node around it is known. Nodes are
@@ -76,8 +77,12 @@ handles are on the roadmap: the design's section 12 ("After the seven") and
 section 13 step 5, "Next" and "Ordered work" here, and the README. Added as
 planned and not built: C beyond C99, C++, JSX, TypeScript, TSX, Markdown, CMake,
 Rust, Python and Shell. JSON, YAML, C99 and JavaScript were there already.
-Placing them after the seven, and the first release not waiting for them, is
-this session's choice, flagged to the maintainer.
+They come after the seven, and the first release does not wait for them (the
+maintainer's answer, 2027-01-02).
+
+**Done (decisions 53 and 54):** nothing under `parsetree/` names a language, and
+each plugin is `plugins/<name>/` with a target and install component of its own.
+Gates in `COMPLETED.md`.
 
 **Open with the maintainer (2027-01-02), a discussion and not a decision:**
 whether parsers depend on parsers (multi-level), or grammars are decomposed
@@ -102,13 +107,17 @@ Known gap: the writer writes a `take` leaf's text without checking its length
 against the count (design section 7 says it writes the count from the text).
 Nothing needs it until tree editing (decision 45), where it belongs.
 
-Who waits on what. The maintainer waits on this session's reply to the
-discussion above, and is asked what "the root" means in decision 53. This
-session waits on that reading before moving any test. The maintainer has yet to
-read the design, which decisions 51 and 52 have since changed (`lookup` is an
-action, not a state; the run-time table is a hash), and has set the speed target
-(decision 42). Symbol tables are pushed (0dd0706) and the hosted CI passed on
-it, all nine jobs. Argus 0.2.0-rc.3 is connected; its session owes nothing.
+Who waits on what. The maintainer has this session's replies to two
+discussions (parsers on parsers against layered libraries; how the strategy
+differs from tree-sitter) and has not yet answered them; nothing waits on the
+answers until the first plugin after the seven. Raised in the second reply and
+not decided: a consumer cannot load a language at run time, since a grammar is a
+template argument; if Argus wants that, a type-erased language handle is to be
+designed. The maintainer has yet to read the design, which decisions 51 and 52
+have since changed (`lookup` is an action, not a state; the run-time table is a
+hash), and has set the speed target (decision 42). The hosted CI passed on
+symbol tables (0dd0706), all nine jobs. Argus 0.2.0-rc.3 is connected; its
+session owes nothing.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
 and 7. Still here, as JSON detail:
@@ -400,14 +409,29 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     leaving a scope is one unlink per declaration. The maintainer's ternary
     search tree (decision 3) is for the keys known at compile time, and stays.
 53. No language-specific code in the root (the maintainer, 2027-01-02: "No
-    language specific code can be in the root."). The reading is not yet
-    confirmed. This session reads "the root" as the core library's tree,
-    `parsetree/`: the headers there name no language today (checked by a search
-    for the format names), but `parsetree/test/` holds `json_test.cpp`,
-    `conformance_test.cpp` (JSONTestSuite), `bench_test.cpp` (it measures the
-    JSON grammar) and `data/` for every format, and the design's layout puts a
-    fuzz target per format in `parsetree/fuzz/`. On that reading those move
-    beside the plugins. Nothing is moved until the maintainer confirms.
+    language specific code can be in the root."; and, relayed by the Argus
+    session, "it should be possible to write a plugin without recompiling the
+    base"). Asked which root, the maintainer chose the core tree, tests too:
+    nothing under `parsetree/` names a language or includes a plugin. The
+    library's own tests use grammars written in the tests; each language's
+    tests, conformance test, data and fuzz target live with its plugin. No list
+    of languages is kept in the core: the test `Layout.TheCoreNamesNoLanguage`
+    reads the languages from the directory names under `plugins/` and fails on
+    any of them as a word, or a plugin's include, in any file under
+    `parsetree/`. `bench/` and `tools/` are composition roots and may name
+    plugins.
+54. Each language is a directory and a target of its own (the maintainer,
+    2027-01-02, choosing it when asked; his words in the Argus session, relayed:
+    "It should be possible to install parsetree for a single language or a small
+    subset of languages, with no plugins to support unnecessary ones."). A
+    plugin is `plugins/<name>/` with `include/parsetree/plugins/<name>.h`,
+    `test/`, `test/data/` and `fuzz/`, the CMake target `parsetree::<name>`, an
+    install component `<name>` and an export file of its own; the library is the
+    component `core`. `parsetree::plugins`, the one target for all, is gone. The
+    package configuration includes whichever plugins' export files are
+    installed, so `find_package(parsetree COMPONENTS json)` fails where json is
+    not. Pieces a family of languages shares get a directory and target of
+    their own that the members depend on (none exists yet).
 
 The header block, on every source file:
 
@@ -449,7 +473,7 @@ Heavy builds and test runs go on the build cluster, claimed on the board.
 ## Test data
 
 Found 2027-01-01 by a search of `~/devroot`. What is copied is listed, with origin
-and licence, in `parsetree/test/data/README.md`; what is held back and why is under
+and licence, in `plugins/test-data.md`; what is held back and why is under
 "Resume here".
 Paths are from `~/devroot`. Third-party material inside the maintainer's trees is
 left out (Monocypher, ft8_lib, Font Awesome, LVGL, the Linux tree, Boost).
@@ -523,7 +547,7 @@ the dialect in the design covers, all under 2.5 KB:
   `toms/deploy/toms-api.service`, `kvasir/debian/kvasir.service`
 - `rpiledconfig/.editorconfig`
 
-From outside, copied into `parsetree/test/data/ini/` at pinned tags (decision 31;
+From outside, copied into `plugins/ini/test/data/` at pinned tags (decision 31;
 the sizes below are of an earlier, unpinned fetch, and the data README has the
 true ones):
 

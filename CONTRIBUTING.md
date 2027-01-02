@@ -9,6 +9,13 @@ The design is `TODO/2027-01-01-design.md`. What is decided is under "Decisions" 
   `plugins/`. No `.cpp` file belongs to either; a test fails if one appears.
 - **Generic.** The engine knows no language. Anything a language needs is a state
   kind or a table that every plugin may use, never a special case for one.
+  Nothing under `parsetree/`, its tests included, names a language or includes a
+  plugin; a test fails if it does.
+- **A language is a directory.** Each plugin is `plugins/<name>/`: its header,
+  its tests, its test data and its fuzz target, with a CMake target
+  (`parsetree::<name>`) and an install component of its own. The library installs
+  alone, and a consumer installs and links only the plugins it names. No list of
+  languages is kept outside `plugins/`.
 - **A plugin is configuration, not code.** It is a compiled header of states,
   tables and node kinds. It has no hooks and runs nothing of its own.
 - **Fast first.** Performance is the primary design concern. A change on the hot
@@ -73,8 +80,8 @@ plain data, with no interface that would have one implementation for ever.
 - Every plugin has expected trees, a byte-exact round trip, the tiling audit, its
   conformance suite, edit tests and a fuzz target.
 - A configuration that must not compile has a compile-fail test.
-- Test data under `parsetree/test/data/` is kept byte for byte, with its origin and
-  licence recorded beside it. It is neither formatted nor given the header block.
+- Test data under `plugins/<name>/test/data/` is kept byte for byte, with its origin
+  and licence recorded in `plugins/test-data.md`. It is neither formatted nor given the header block.
 - Warnings are errors in CI: `-Wall -Wextra -Wpedantic -Wshadow -Wconversion`.
 
 ## Commits and branches

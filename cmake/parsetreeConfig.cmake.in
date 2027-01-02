@@ -8,4 +8,14 @@
 @PACKAGE_INIT@
 
 include("${CMAKE_CURRENT_LIST_DIR}/parsetreeTargets.cmake")
+# Each installed plugin brings a targets file of its own and is a component by its name: none is listed
+# here, so find_package(parsetree COMPONENTS json) succeeds where json was installed and fails where not.
+file(GLOB _parsetree_plugins "${CMAKE_CURRENT_LIST_DIR}/parsetree-*-targets.cmake")
+foreach(_parsetree_plugin IN LISTS _parsetree_plugins)
+  include("${_parsetree_plugin}")
+  string(REGEX REPLACE "^.*/parsetree-(.*)-targets\\.cmake$" "\\1" _parsetree_plugin "${_parsetree_plugin}")
+  set(parsetree_${_parsetree_plugin}_FOUND TRUE)
+endforeach()
+unset(_parsetree_plugins)
+unset(_parsetree_plugin)
 check_required_components(parsetree)

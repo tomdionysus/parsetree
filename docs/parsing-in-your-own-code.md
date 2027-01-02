@@ -11,12 +11,17 @@ comes from `parsetree/test/docs_test.cpp`, which compiles and runs it.
 Install parsetree with CMake, then:
 
 ```cmake
-find_package(parsetree CONFIG REQUIRED)
+find_package(parsetree CONFIG REQUIRED COMPONENTS json)    # the plugins used, by name; none if none
 target_link_libraries(app PRIVATE parsetree::parsetree)    # the library
-target_link_libraries(app PRIVATE parsetree::plugins)      # the shipped plugins, if used
+target_link_libraries(app PRIVATE parsetree::json)         # a shipped plugin, if used
 ```
 
-From a source tree added with `add_subdirectory`, the same two names work.
+Each shipped plugin is a target and an install component of its own, so only
+the ones named need be installed: `cmake --install build --component core`
+installs the library alone, and `--component json` adds that plugin.
+`find_package` fails when a component it was asked for is not installed.
+
+From a source tree added with `add_subdirectory`, the same target names work.
 `test/package/` checks this against an installed copy: it parses and writes back
 with the installed JSON plugin. The library needs C++20.
 

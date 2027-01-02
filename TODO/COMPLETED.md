@@ -269,3 +269,25 @@ seven: the design's section 12 ("After the seven") and section 13 step 5, the
 plan's "Next" and "Ordered work", and the README. The README's status line, which
 still said nothing parsed, was corrected. No code changed, so no gate but
 `tools/ci.sh check`.
+
+## Languages out of the core; a directory and target per plugin (decisions 53, 54; 2027-01-02)
+
+- Moved: the JSON plugin to `plugins/json/include/`, its tests and the
+  JSONTestSuite conformance test to `plugins/json/test/`, the benchmark's test to
+  `bench/`, and the test data to `plugins/<name>/test/data/` (json, c99, csv, ini,
+  javascript, yaml), with its table now `plugins/test-data.md`.
+- CMake: `parsetree_add_plugin(<name>)` gives a plugin its target, install
+  component, export file and place in the one test binary; the core's test
+  directory lists only its own tests; the package configuration finds installed
+  plugins by their export files.
+- New tests: `Layout.TheCoreNamesNoLanguage` (and the word matcher's own test).
+  Shown to fail on a probe file under `parsetree/` holding a plugin's name and a
+  plugin's include, then the probe removed.
+- `tools/ci.sh package` now installs by component, and checks that the library
+  alone installs no plugin and that a consumer naming a plugin is refused against
+  it, for that reason.
+- Gates, on the laptop: `./build/parsetree_tests` 103 of 103; the compile-time
+  checks reject each of 12 faults; `tools/ci.sh check` (37 files with the header
+  block, 36 formatted); `tools/ci.sh package`. No engine, writer or plugin code
+  changed, so no cluster build was run; the hosted CI is the GCC and sanitizer
+  gate for this commit.

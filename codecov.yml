@@ -12,5 +12,7 @@ coverage:
 ignore:
   - parsetree/test/
   - parsetree/fuzz/
+  - plugins/*/test/
+  - plugins/*/fuzz/
   - test/
   - tools/

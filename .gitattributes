@@ -1,3 +1,2 @@
 # Test data is kept byte for byte: no line-ending conversion, and not counted as the project's source.
-parsetree/test/data/** -text linguist-vendored
-parsetree/test/data/README.md text -linguist-vendored
+plugins/*/test/data/** -text linguist-vendored
