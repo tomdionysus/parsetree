@@ -159,7 +159,11 @@ replaying it (section 7):
      and every state from `External` to `Stray`; it replaces `c99.h` from
      `struct Statement;` up to the comment before `Operand`) and the state
      list in `build/scratch/c99_grammar.inc`. `c99.h` itself is unchanged
-     (293 lines, 25 states). Still to do: put them in, add the 22 kinds
+     (293 lines, 25 states). Also drafted: `c99_comment.inc` (the header
+     comment), `apply.py` (puts all of it into `c99.h`), and the tests in
+     `test_head.inc` (names, helpers `whole`, `parse`, `cut_off`) and
+     `test_tail.inc` (the declaration tests); the 17 expression tests still
+     have to be moved between them. Still to do: put them in, add the 22 kinds
      after `unterminated` (declaration, function_definition,
      compound_statement, storage_class, typedef_keyword, type_specifier,
      type_qualifier, function_specifier, typedef_name, pointer, star,
