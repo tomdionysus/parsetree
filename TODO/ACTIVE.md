@@ -76,9 +76,27 @@ workspace instead.
 
 **Decision 46 is done** (detail in `TODO/COMPLETED.md`): `grammar<>()` is
 split into separate constant evaluations, and a proxy of 307 states builds
-within Clang's and GCC's defaults with at least twice the margin. **Next: the
+within Clang's and GCC's defaults with at least twice the margin. **In progress: the
 C99 plugin**, the hard slice first (the typedef ambiguity, declarators,
-precedence).
+precedence). It needs the rest of the design's instruction set (sections 3, 4,
+5, 6 and 9), none of it built yet. In order, each with its tests from the
+design, the compile-time checks taught each new kind and action, and the writer
+replaying it (section 7):
+1. Frame registers: saved on `call`, restored on `ret` (section 3). First
+   read how registers work in `engine.h` now.
+2. `compare`: a register against a register or a constant; outcomes `less`,
+   `equal`, `greater`; consumes nothing.
+3. `wrap(kind, count)` in the events, the tree builder, the tree and the
+   writer (section 6), then `infix`: an operator table with precedence and
+   associativity against the frame's minimum; `taken`, `no_match` (section 5).
+4. Symbol tables: `declare(table, tag)`, `scope_push`, `scope_pop`, and
+   `lookup` (one outcome per tag, then `not_found`). The table is a ternary
+   search tree in the workspace with scopes (section 4), bounded by the
+   symbol-entry limit (section 9).
+5. `retag(map)` if the declarators need it; the seek actions only if a C
+   construct is found that cannot be parsed without them.
+6. The C99 hard slice itself: preprocessed source, strict C99 (decision 21),
+   tests from the standard's Annex A grammar.
 
 Next, in order:
 0. After the plugins (decision 45): design tree editing.
