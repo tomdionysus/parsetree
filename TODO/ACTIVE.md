@@ -11,10 +11,10 @@ guides, and the writer's timebox. JSON against RapidJSON (laptop, MB/s, parse /
 tree / write): 254 / 230 / 78-89 against 346 / 262 / 307. The target (decision
 42) is not met; speed work waits for the plugins (decision 44).
 
-**Now (2027-01-02): C99 step 2**, struct, union and enum specifiers; steps 1a
-and 1b (declarations, declarators, function definitions, blocks, braced
-initialisers and designations) are done and pushed. Open in step 2: how member
-names stay out of the symbol table. Nobody waits on anything; the maintainer
+**Now (2027-01-02): C99 step 2**, struct, union and enum specifiers, designed
+(step 6 below) and not yet built; steps 1a and 1b (declarations, declarators,
+function definitions, blocks, braced initialisers and designations) are done,
+pushed, and passed the hosted CI. Nobody waits on anything; the maintainer
 has two discussions open (parsers on parsers, tree-sitter) and has not yet read
 the design as decisions 51 to 55 changed it.
 
@@ -161,6 +161,61 @@ replaying it (section 7):
      compound literals; (4) statements; K&R declaration lists after that.
    - **Steps 1a and 1b are done** (2027-01-02; gates in `COMPLETED.md`).
      Next, step 2: struct, union and enum specifiers.
+   - **Step 2, the design (worked out 2027-01-02, nothing built yet).** No
+     engine change: `declare` with tag 0 would hide an outer name, so members
+     are kept out of the table by the plugin.
+     - Members get tag 0. A `Compare` on `tag` before each of the three states
+       that declare (`DeclaratorName`, `PointerName`, `GroupName`) picks a twin
+       without `declare` for tag 0: `SpecifiersWhich` greater and
+       `NextDeclarator` no_match/end go to `DeclaratorWhich`; `PointerTail`
+       no_match/end to `PointerWhich`; `GroupWhich` less/equal to
+       `GroupNameWhich`. `DeclaratorDone` less goes to `EndWhich`, a `Compare`
+       on `tag`: 0 to `MemberEnd`, else `Deferred` (the tag first, since a
+       struct may stand in a deferred parameter list).
+     - Enumeration constants are ordinary identifiers (6.2.3): declared with
+       the constant tag 2. Struct tags are not declared or looked up.
+     - Keys `struct_keys = on("struct", "union")`, `enum_keys = on("enum")`, at
+       every first-specifier place (External, Item, GroupStart,
+       ParameterFirst, ParameterAfterComma, Members) with `declaring(...)`, and
+       in `Specifiers` with `add(children, 1) >> set(typed, 1)`. The arm opens
+       `struct_specifier` (or `enum_specifier`) and emits `struct_keyword` (or
+       `enum_keyword`); the specifier states run in the declaration's frame
+       (a call from External and the parameter states, a go from Item and
+       Specifiers) and end with `close() >> go<Specifiers>()`.
+     - Struct: `StructTag` (name pattern: identifier leaf, then `StructBody`;
+       no_match `StructOpen`); `StructBody` (`{` opens `members`,
+       `set(named, 0)`, `call<Members, StructDone>`; else close); `StructOpen`
+       (the same, but else a `missing_name` leaf, then close); `StructDone`
+       (Take 0: close, go Specifiers). `Members` (Match, boundary word): `}`
+       closes and returns; the first-specifier arms with tag 0, each
+       `call<Specifiers or StructTag or EnumTag, Members>`; no_match
+       `MemberType` (name, lookup) then `MemberTypeIs` (typedef name: a
+       declaration; else as External: `call<Unspecified, MemberBad>`, an error
+       node); `MemberStray` (span up to `}` or space; stray leaf); end an
+       unclosed leaf, close, return.
+     - `MemberEnd` (Match): `;` wraps `declaration` and returns; `,` a comma
+       leaf, `add(children, 1)`, `set(named, 0)`, go `NextDeclarator`; `:` a
+       `colon` leaf, `call<Operand, BitFieldWhich>` at precedence 3; else
+       `MemberEndStray` (as `DeclarationStray`, back to `MemberEnd`).
+       `BitFieldWhich` (Compare on `named`, a new frame(12) set 1 in
+       `AfterDeclarator`): 0 `wrap(bit_field, 2) >> add(children, 1)`, 1
+       `wrap(bit_field, 3)`: the declarator, colon and width are one node.
+     - Enum: `EnumTag`, `EnumBody`, `EnumOpen` as for struct, `{` opening
+       `enumerators` then `EnumFirst` (`}` an empty list, an error node);
+       `EnumeratorName` (identifier, `declare(symbols, 2)`; no_match
+       `missing_name`); `EnumeratorValue` (`=` leaf `equals`,
+       `call<Operand, Enumerated>` at precedence 3; `Enumerated` wraps
+       `enumerator` of 3); `EnumNext` (`,` comma leaf to `EnumItem`, whose
+       `}` is the trailing comma's close; `}` closes both nodes, go
+       Specifiers); `EnumStray` (span up to `,;}` or space, joined in an
+       error node of 2; before `;` or the end, unclosed and both closes).
+     - New kinds: `struct_specifier`, `struct_keyword`, `members`,
+       `bit_field`, `enum_specifier`, `enum_keyword`, `enumerators`,
+       `enumerator` (66 in all). A member declaration is a `declaration`.
+     - Stated deviations to add: a member declaration may hold any
+       specifier (under typedef its names are declared).
+     - Tests from 6.7.2.1, 6.7.2.2, 6.7.2.3 and their EXAMPLES, with
+       typedef names beside members of the same name.
    - How the built machine differs from the design above (where they
      differ, this holds):
      - A statement or block item is a call that leaves one node: `Block`

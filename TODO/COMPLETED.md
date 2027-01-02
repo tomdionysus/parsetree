@@ -400,3 +400,4 @@ a semicolon or the end of input ends with `unclosed`; a missing equals sign is
   all passed on the first run.
 - Gates, on the laptop, Clang: `./build/parsetree_tests` 148 of 148;
   `tools/ci.sh check` (40 files, 39 formatted); `tools/ci.sh package`.
+- The hosted CI passed on 55c8f24, all nine jobs.
