@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 54.
+2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 55.
 
 Done and pushed, with gates in `TODO/COMPLETED.md`: the engine, tree, writer,
 grammar builder, the compile-time checks (decisions 36 to 39, 46), the pattern
@@ -42,8 +42,14 @@ replaying it (section 7):
    first (a node per prefix, then a `wrap` joining adjacent literals; see
    `COMPLETED.md`). A `wrap` whose count is a register would also have given a
    flat string without the quote leaf: a second case for the open question.
-   Where the work stands (2027-01-02): declarations are being designed, and
-   nothing of them is written. Notes for whoever resumes:
+   Where the work stands (2027-01-02): decision 55 (a `wrap` counted by a
+   register, and `add`) is the next thing to build, in the engine, the writer
+   and the checks, with tests from the design in `engine_test.cpp` and a
+   section in `docs/writing-a-plugin.md`; the design's sections on actions and
+   the writer need it too. Then declarations, of which nothing is written.
+   With decision 55 there is no wrapper node per block item: children are
+   counted in a frame register and the declaration, statement or type name
+   is wrapped at its end. Notes for whoever resumes:
    - Once the top level is a translation unit, `a = b;` at file scope is no
      longer C. The expression tests then wrap their input in a function body
      (`void f(void) { ... }`) and render the compound statement's children; one
@@ -52,12 +58,11 @@ replaying it (section 7):
      event, and where its children end it is a wrap event carrying its kind.
      So a `wrap` does tell two outcomes apart, by kind, but only at the node's
      end, never at its start.
-   - The register-counted `wrap` (the open question below) now has three
-     cases: the `(` of a declarator, a flat string, and a declaration whose
-     first token is a typedef name (without it, each block item needs a node
-     opened before its first token, as the findings below say). If the
-     declarations come out contorted without it, ask the maintainer before
-     adding it: it is an engine change.
+   - The register-counted `wrap` (decision 55) has three uses: the `(` of a
+     declarator, a declaration whose first token is a typedef name, and
+     perhaps a flat string without the quote leaf (not planned; the string's
+     shape is pushed and tested). The findings below that speak of a node
+     opened before the first token of each block item are superseded by it.
    Findings so far (worked out, not yet built, so not decisions):
    - The writer needs a name in the tree before a lookup decides, so a name's
      leaf is emitted before the kind of the node around it is known. Nodes are
@@ -140,9 +145,8 @@ designed. The maintainer has yet to read the design, which decisions 51 and 52
 have since changed (`lookup` is an action, not a state; the run-time table is a
 hash), and has set the speed target (decision 42). The hosted CI passed on
 symbol tables (0dd0706) and on the layout commit (d689199), all nine jobs each;
-on the C99 expressions commit (9fb0f96) likewise; the run on the string
-literals commit (5355774) is to be checked (GCC was not run on it before the
-push). Argus 0.2.0-rc.3 is connected; its
+on the C99 expressions commit (9fb0f96) and the string literals commit
+(5355774) likewise. Argus 0.2.0-rc.3 is connected; its
 session owes nothing.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
@@ -458,6 +462,15 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     installed, so `find_package(parsetree COMPONENTS json)` fails where json is
     not. Pieces a family of languages shares get a directory and target of
     their own that the members depend on (none exists yet).
+55. A `wrap` may take its count from a register (the maintainer, 2027-01-02,
+    by dialog: "Count from a register"), with an action `add(register, n)` to
+    keep the count. General, not C's: it builds any node bottom-up round
+    children whose number the input decides. Chosen over a wrapper node opened
+    before every block item and external declaration (one more node per
+    statement and declaration, and the declarator `(` of 6.7.5.3p11 left as a
+    stated deviation). The writer replays the register, as it does for
+    `compare`. The engine, the writer and the compile-time checks change, with
+    their tests, before the C99 declarations start. Not yet built.
 
 The header block, on every source file:
 

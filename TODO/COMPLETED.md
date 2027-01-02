@@ -335,3 +335,4 @@ strings (6.4.5) with adjacent literals as one node, character constants
 - Gates, on the laptop: `./build/parsetree_tests` 120 of 120; `tools/ci.sh check`
   (39 files, 38 formatted); `tools/ci.sh package`. GCC and the sanitizers: the
   hosted CI only, after the push.
+- The hosted CI passed on 5355774, all nine jobs.
