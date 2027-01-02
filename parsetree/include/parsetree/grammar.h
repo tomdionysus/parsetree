@@ -42,7 +42,7 @@ struct KindNames;
 
 enum class StateKind : std::uint8_t { match, until, span, pattern, take, compare };
 enum class MoveKind : std::uint8_t { go, call, ret, stop };
-enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length };
+enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length, wrap };
 
 // What a transition does before it moves.
 struct Action {
@@ -96,6 +96,14 @@ constexpr Action leaf(K kind) {
   return Action{ActionKind::leaf, static_cast<std::uint32_t>(kind), 0};
 }
 constexpr Action close() { return Action{ActionKind::close, 0, 0}; }
+// The last count children of the open node, or all it has if fewer, become the children of a new node of
+// the kind, which takes their place. A kind that is wrapped is never opened nor made a leaf.
+template <class K>
+  requires std::is_enum_v<K>
+constexpr Action wrap(K kind, std::uint32_t count) {
+  if (count == 0) configuration_error("a wrap of no children");
+  return Action{ActionKind::wrap, static_cast<std::uint32_t>(kind), count};
+}
 
 // The register actions: set a constant; capture the state's text as a decimal number; store its length.
 constexpr Action set(Reg r, std::uint64_t value) { return Action{ActionKind::set, r.index, value}; }
@@ -668,7 +676,8 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
       if (a.kind == ActionKind::leaf) t.leaf = true;
       if (a.kind == ActionKind::set || a.kind == ActionKind::capture || a.kind == ActionKind::length) note_register(m, a.arg);
       if (a.kind == ActionKind::capture || a.kind == ActionKind::length) t.reads_token = true;
-      if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf) && a.arg >= 0xFFFFu) configuration_error("a node kind outside 0 to 0xFFFE");
+      if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf || a.kind == ActionKind::wrap) && a.arg >= 0xFFFFu)
+        configuration_error("a node kind outside 0 to 0xFFFE");
     }
     if constexpr (std::is_same_v<Mv, Ret>) {
       t.move = MoveKind::ret;
@@ -1138,7 +1147,9 @@ constexpr std::size_t event_of(const M& m, const Action& a) {
   return Events<M>::close;
 }
 
-constexpr bool is_tree_action(const Action& a) { return a.kind == ActionKind::open || a.kind == ActionKind::leaf || a.kind == ActionKind::close; }
+constexpr bool is_tree_action(const Action& a) {
+  return a.kind == ActionKind::open || a.kind == ActionKind::leaf || a.kind == ActionKind::close || a.kind == ActionKind::wrap;
+}
 
 // The events the path through outcome o of state s can begin with, where c lies ahead after the outcome.
 // It follows the writer's search: calls push, a ret pops or continues where the state may return to, and a
@@ -1329,6 +1340,9 @@ constexpr void no_progress(std::uint32_t state, std::uint32_t outcome) {
 }
 constexpr void close_with_nothing_open(std::uint32_t state, std::uint32_t outcome) {
   if (state != none || outcome != none) configuration_error("a close on a path where no node of the plugin's is open");
+}
+constexpr void kind_opened_and_wrapped(std::uint32_t state, std::uint32_t outcome) {
+  if (state != none || outcome != none) configuration_error("a kind that is wrapped is also opened or made a leaf, so the writer cannot tell its nodes apart");
 }
 constexpr void kind_without_a_name(std::uint32_t state, std::uint32_t outcome) {
   if (state != none || outcome != none) configuration_error("an open or leaf names a kind the plugin's name table does not have");
@@ -1524,16 +1538,22 @@ constexpr void check_balance(const M& m, const Flow<M>& f) {
   if (unsettled != none) close_with_nothing_open(unsettled, none);
 }
 
-// Every open and leaf names a kind in the plugin's name table.
+// Every open, leaf and wrap names a kind in the plugin's name table; and a kind that is wrapped is never
+// opened nor made a leaf, since the writer knows a wrapped node by its kind.
 template <std::size_t K, class M>
 constexpr void check_kinds(const M& m) {
+  std::array<bool, K> wrapped{};
+  for (const Action& a : m.actions) {
+    if (a.kind == ActionKind::wrap && a.arg < K) wrapped[a.arg] = true;
+  }
   for (std::uint32_t s = 0; s < M::state_count; ++s) {
     const StateEntry& st = m.states[s];
     for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
       const Transition& t = m.transitions[st.outcomes + o];
       for (std::uint32_t i = t.actions; i < t.actions + t.action_count; ++i) {
         const Action& a = m.actions[i];
-        if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf) && a.arg >= K) kind_without_a_name(s, o);
+        if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf || a.kind == ActionKind::wrap) && a.arg >= K) kind_without_a_name(s, o);
+        if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf) && a.arg < K && wrapped[a.arg]) kind_opened_and_wrapped(s, o);
       }
     }
   }

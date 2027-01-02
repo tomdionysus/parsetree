@@ -112,6 +112,7 @@ Each kind has its own rule function:
 | `open(Kind::k)` | Opens a node of kind `k` |
 | `leaf(Kind::k)` | A leaf of kind `k` holding the state's text (it may be empty) |
 | `close()` | Closes the innermost open node |
+| `wrap(Kind::k, n)` | The open node's last `n` children, or all it has if fewer, become the children of a new node of kind `k`, which takes their place |
 | `set(r, v)` | Sets register `r`, a `reg(i)` or a `frame(i)`, to `v` |
 | `capture(r)` | Sets register `r` to the state's text read as a decimal number |
 | `length(r)` | Sets register `r` to the length of the state's text |
@@ -120,6 +121,12 @@ Each kind has its own rule function:
   - a `Match`: the key;
   - an `Until`: the content before the terminator;
   - a `Span`, `Pattern` or `Take`: what it read.
+- `wrap` builds a node after its children, which is how an operator joins the
+  operand already read to the one after it: `1+2+3`, with a `wrap(K::sum, 2)`
+  after each right operand, is `sum(sum(1 2) 3)`. It counts children, not
+  tokens, and reaches only the children of the node open now. The writer
+  replays it when the tree's node of that kind ends and it has `n` children,
+  or fewer and is its parent's first child.
 - Text the state consumed that no leaf holds is sent as a *literal*. An until's
   terminator is sent as a literal.
 - Registers are unsigned 64-bit, 0 to 255 of each sort. A `Take` reads its
@@ -243,7 +250,9 @@ above.
 | a comment with an empty opening or close | Both must be non-empty |
 | a register number over 255 | Registers are 0 to 255, of each sort |
 | a compare state reads nothing, so it has no skip rule | Put the skip on the state before it |
-| a node kind outside 0 to 0xFFFE / an open or leaf names a kind the plugin's name table does not have | The enum and `KindNames` must agree |
+| a node kind outside 0 to 0xFFFE / an open, leaf or wrap names a kind the plugin's name table does not have | The enum and `KindNames` must agree |
+| a wrap of no children | `n` is at least 1 |
+| a kind that is wrapped is also opened or made a leaf | The writer knows a wrapped node by its kind: give it a kind of its own |
 | a pattern with an empty byte set / a pattern whose DFA has more than 65534 states | Simplify the pattern |
 | a state the parse can never enter | Remove it, or reach it |
 | a cycle of transitions none of which need consume a byte | A loop that could spin forever without reading. Often a `min = 0` span, or a `no_match` arm, that leads back to where it started |

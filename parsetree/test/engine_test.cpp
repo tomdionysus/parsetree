@@ -40,6 +40,7 @@ struct Recorder {
   void leaf(std::uint16_t k, std::uint32_t b, std::uint32_t e) { out += "leaf" + std::to_string(k) + "[" + std::to_string(b) + "," + std::to_string(e) + ") "; }
   void literal(std::uint32_t b, std::uint32_t e) { out += "lit[" + std::to_string(b) + "," + std::to_string(e) + ") "; }
   void trivia(std::uint32_t b, std::uint32_t e) { out += "triv[" + std::to_string(b) + "," + std::to_string(e) + ") "; }
+  void wrap(std::uint16_t k, std::uint32_t n) { out += "wrap" + std::to_string(k) + "#" + std::to_string(n) + " "; }
 };
 
 // Longest key, the return to it, no_match and end.
@@ -352,6 +353,146 @@ TEST(Compare, TheWriterDecidesItFromTheRegistersItReplays) {
     }
     EXPECT_EQ(out, input);
   }
+}
+
+// Wrap (the design, section 6): sums, each "+" wrapping the two operands either side of it, so "1+2+3"
+// is c(c(1 2) 3); parentheses open an a.
+namespace sums {
+struct Start;
+struct Primary;
+struct Num;
+struct Outer;
+struct OuterJoined;
+struct Inner;
+struct InnerJoined;
+struct Start : Take {
+  static constexpr auto rule = take(0u, done >> call<Primary, Outer>(), end >> stop());
+};
+struct Primary : Match {
+  static constexpr auto rule = match(on("(") >> open(K::a) >> call<Primary, Inner>(), no_match >> go<Num>(), end >> go<Num>());
+};
+struct Num : Span {
+  static constexpr auto rule =
+      span(range('0', '9'), matched >> leaf(K::word) >> ret(), no_match >> leaf(K::missing) >> ret(), end >> leaf(K::missing) >> ret());
+};
+struct Outer : Match {
+  static constexpr auto rule = match(on("+") >> call<Primary, OuterJoined>(), no_match >> leaf(K::stray) >> stop(), end >> stop());
+};
+struct OuterJoined : Take {
+  static constexpr auto rule = take(0u, done >> wrap(K::c, 2) >> go<Outer>(), end >> stop());
+};
+struct Inner : Match {
+  static constexpr auto rule = match(on("+") >> call<Primary, InnerJoined>(), on(")") >> close() >> ret(), no_match >> leaf(K::stray) >> close() >> ret(),
+                                     end >> leaf(K::cut) >> close() >> ret());
+};
+struct InnerJoined : Take {
+  static constexpr auto rule = take(0u, done >> wrap(K::c, 2) >> go<Inner>(), end >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Start, Primary, Num, Outer, OuterJoined, Inner, InnerJoined>();
+}  // namespace sums
+
+// The tree below node, by the links, as kind(children...).
+std::string shape(const Tree& tree, std::uint32_t node) {
+  static constexpr std::array<std::string_view, 9> names{"a", "b", "c", "word", "rest", "len", "missing", "cut", "stray"};
+  std::string out = node == tree.root() ? "root" : std::string(names[tree[node].kind]);
+  if (tree.is_leaf(node)) return out;
+  out += "(";
+  for (std::uint32_t x = tree[node].first_child; x != none; x = tree[x].next_sibling) {
+    if (tree[x].parent != node) return out + "BADPARENT";
+    out += shape(tree, x) + (tree[x].next_sibling != none ? " " : "");
+  }
+  return out + ")";
+}
+
+std::string summed(std::string_view input) {
+  Workspace ws;
+  Tree tree;
+  EXPECT_TRUE(parse_tree<sums::grammar>(input, ws, tree).completed());
+  return shape(tree, tree.root());
+}
+
+TEST(Wrap, TheLastChildrenBecomeANewNodesChildren) {
+  EXPECT_EQ(summed("1"), "root(word)");
+  EXPECT_EQ(summed("1+2"), "root(c(word word))");
+  EXPECT_EQ(summed("1+2+3"), "root(c(c(word word) word))");
+}
+
+TEST(Wrap, AChildBeforeTheWrappedOnesMayBeAnyShape) {
+  EXPECT_EQ(summed("(1+2)+3"), "root(c(a(c(word word)) word))");
+  EXPECT_EQ(summed("((1)+2+(3+4))+5"), "root(c(a(c(c(a(word) word) a(c(word word)))) word))");
+}
+
+TEST(Wrap, AWrappedNodeCoversItsChildren) {
+  Workspace ws;
+  Tree tree;
+  parse_tree<sums::grammar>("(1+2)+3", ws, tree);
+  const std::uint32_t c = tree[tree.root()].first_child;
+  EXPECT_EQ(tree[c].offset, 0u);
+  EXPECT_EQ(tree[c].length, 7u);
+  EXPECT_EQ(tree[tree[c].first_child].length, 5u);
+}
+
+TEST(Wrap, IsAnEventWithItsCount) { EXPECT_EQ(recorded<sums::grammar>("1+2"), "leaf3[0,1) lit[1,2) leaf3[2,3) wrap2#2 "); }
+
+TEST(Wrap, TakesAllTheChildrenWhenThereAreFewer) {
+  Tree tree;
+  TreeBuilder b(tree, "xy", 100);
+  b.wrap(static_cast<std::uint16_t>(K::c), 2);
+  b.leaf(static_cast<std::uint16_t>(K::word), 0, 1);
+  b.wrap(static_cast<std::uint16_t>(K::a), 5);
+  b.finish(2);
+  // The empty c is one of the root's children, so the wrap of five takes it and the word.
+  EXPECT_EQ(shape(tree, tree.root()), "root(a(c() word))");
+  const std::uint32_t a = tree[tree.root()].first_child;
+  EXPECT_EQ(tree[a].flags, flag_wrapped);
+  EXPECT_EQ(tree[tree[a].first_child].flags, flag_wrapped);
+}
+
+TEST(Wrap, FindsTheSiblingBeforeAWrappedNode) {
+  Tree tree;
+  TreeBuilder b(tree, "xyz", 100);
+  b.leaf(static_cast<std::uint16_t>(K::word), 0, 1);
+  b.leaf(static_cast<std::uint16_t>(K::word), 1, 2);
+  b.leaf(static_cast<std::uint16_t>(K::rest), 2, 3);
+  b.wrap(static_cast<std::uint16_t>(K::c), 2);
+  b.wrap(static_cast<std::uint16_t>(K::a), 2);
+  b.finish(3);
+  EXPECT_EQ(shape(tree, tree.root()), "root(a(word c(word rest)))");
+  const std::uint32_t a = tree[tree.root()].first_child;
+  EXPECT_EQ(tree[a].offset, 0u);
+  EXPECT_EQ(tree[a].length, 3u);
+}
+
+TEST(Wrap, TheNodeLimitStopsAWrap) {
+  Tree tree;
+  TreeBuilder b(tree, "x", 2);
+  b.leaf(static_cast<std::uint16_t>(K::word), 0, 1);
+  b.wrap(static_cast<std::uint16_t>(K::c), 1);
+  EXPECT_TRUE(b.full());
+}
+
+TEST(Wrap, TheWriterWritesWrappedTreesBack) {
+  for (const std::string_view input : {"1", "1+2", "1+2+3", "(1+2)+3", "((1)+2+(3+4))+5", "(", "1+", "(1+2"}) {
+    Workspace ws;
+    Tree tree;
+    parse_tree<sums::grammar>(input, ws, tree);
+    std::string out;
+    EXPECT_TRUE(write<sums::grammar>(tree, ws, out)) << input;
+    EXPECT_EQ(out, input);
+  }
+}
+
+TEST(Wrap, TheWriterRefusesAWrapOfTheWrongCount) {
+  Tree tree;
+  TreeBuilder b(tree, "1+2+3", 100);
+  b.leaf(static_cast<std::uint16_t>(K::word), 0, 1);
+  b.leaf(static_cast<std::uint16_t>(K::word), 2, 3);
+  b.leaf(static_cast<std::uint16_t>(K::word), 4, 5);
+  b.wrap(static_cast<std::uint16_t>(K::c), 3);
+  b.finish(5);
+  Workspace ws;
+  std::string out;
+  EXPECT_FALSE(write<sums::grammar>(tree, ws, out));
 }
 
 TEST(Limits, TheReturnDepthStopsTheParseAndSaysWhere) {

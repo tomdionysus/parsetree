@@ -298,6 +298,11 @@ class Engine {
     } else if constexpr (a.kind == ActionKind::leaf) {
       c.sink.leaf(kind, c.tb, c.te);
       return !full(c);
+    } else if constexpr (a.kind == ActionKind::wrap) {
+      static_assert(requires(Sink& k) { k.wrap(kind, std::uint32_t{}); }, "this grammar wraps, so its sink needs wrap(kind, count)");
+      flush<T>(c, flushed);
+      c.sink.wrap(kind, static_cast<std::uint32_t>(a.value));
+      return !full(c);
     } else if constexpr (a.kind == ActionKind::set) {
       slot<a.arg>(c) = a.value;
     } else if constexpr (a.kind == ActionKind::capture) {

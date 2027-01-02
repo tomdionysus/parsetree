@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 49.
+2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 50.
 
 Done and pushed, with gates in `TODO/COMPLETED.md`: the engine, tree, writer,
 grammar builder, the compile-time checks (decisions 36 to 39, 46), the pattern
@@ -20,36 +20,9 @@ replaying it (section 7):
    global one; the engine and the writer save the frame before a call's
    actions and restore it on `ret`, in the workspace's frame store.
 2. Done: `compare` (decision 49), `compare(r, with, less/equal/greater)`.
-3. **Next, not started in code:** `wrap(kind, count)` in the events, the tree
-   builder, the tree and the writer (section 6), then `infix`: an operator
-   table with precedence and associativity against the frame's minimum;
-   `taken`, `no_match` (section 5). The design worked out, to record as
-   decision 50 when built:
-   - `wrap(K::k, n)` is an action, n at least 1 (else a configuration
-     error). At run time it takes min(n, the open node's children). A sink
-     needs `wrap(kind, count)` only if its grammar wraps: the engine
-     static_asserts it in the wrap branch of `act`.
-   - The tree builder needs no stack and costs nothing to grammars that do
-     not wrap. Every subtree's records stay one contiguous range of the array
-     during the parse: an opened node or a leaf starts its range, a wrapped
-     node ends it. The sibling before child x of the open node o: start from
-     x's range start (follow first_child while the node is flagged
-     `flag_wrapped`), step one index back, and climb parents until the parent
-     is o. A wrap walks back count children so, builds the node
-     {kind, flag_wrapped, offset of the first, up to the end of the last,
-     parent o}, relinks (the sibling before the first, or o.first_child),
-     sets the children's parent, and makes it o's last child (o.length).
-     The array is then no longer in preorder: consumers follow the links.
-     Document that in the guides.
-   - The writer treats a node of a wrapped kind as transparent: Events
-     descends into it with no event, and where its children end it gives a
-     `wrap` event, which a wrap action fits when the kind matches and the node
-     has exactly count children, or fewer and it is its parent's first child.
-   - A compile-time check, `kind_opened_and_wrapped(`: a kind that is wrapped
-     is never opened nor made a leaf. A new compile-fail case for it.
-     `event_of` and `is_tree_action` learn wrap, so the reversibility check
-     sees it as an event; the balance check ignores it.
-   - Then `infix` (refinement (e) of the handoff): the taken transition is
+3. Done: `wrap(kind, count)` (decision 50). **Next, not started in code:**
+   `infix`, with the design below.
+   - `infix` (refinement (e) of the handoff): the taken transition is
      like `leaf(op) >> precedence(frame(min)) >> call<Operand, After>`, where
      `precedence(r)` stores the matched operator's right-hand minimum; the
      writer looks the operator up from the leaf's text and checks it against
@@ -322,6 +295,19 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     states that consumes nothing is refused even when the registers would end
     it. Why: this is the design's section 7, and the YAML indentation it is for
     (section 12) needs outcomes that send the same events.
+50. `wrap(kind, n)` makes a node after its children: the open node's last n
+    children, or all it has if fewer, become its children (n at least 1). The
+    tree builder keeps every subtree one contiguous range of the array, so it
+    finds the sibling before a child with no stack (from the range's start, one
+    record back, up the parents); grammars that do not wrap pay nothing. The
+    array is therefore not in preorder, and consumers follow the links. A kind
+    that is wrapped is never opened nor made a leaf (the check
+    `kind_opened_and_wrapped`), so the writer knows a wrapped node by its kind:
+    it enters it with no event, and gives a `wrap` event where its children
+    end, which a wrap action fits when the node has n children, or fewer and is
+    its parent's first child. Only a sink whose grammar wraps needs the method.
+    Why: the design's section 6, and the left-associative operators of C99 and
+    JavaScript, whose left operand is read before the operator is known.
 
 The header block, on every source file:
 

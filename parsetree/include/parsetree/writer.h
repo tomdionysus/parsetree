@@ -35,7 +35,31 @@ class Writer {
   using M = std::remove_cvref_t<decltype(G)>;
   static constexpr std::uint32_t N = M::state_count;
 
-  enum class Type : std::uint8_t { open, leaf, close, finished };
+  enum class Type : std::uint8_t { open, leaf, close, wrap, finished };
+
+  // The kinds the grammar wraps. A node of one is entered with no event, and where its children end it is
+  // a wrap event (the check keeps a wrapped kind from being opened or made a leaf).
+  static constexpr std::uint32_t kinds = [] {
+    std::uint32_t k = 0;
+    for (const Action& a : G.actions) {
+      if (a.kind == ActionKind::wrap && a.arg + 1 > k) k = a.arg + 1;
+    }
+    return k;
+  }();
+  static constexpr std::array<bool, kinds> wrapped_kinds = [] {
+    std::array<bool, kinds> w{};
+    for (const Action& a : G.actions) {
+      if (a.kind == ActionKind::wrap) w[a.arg] = true;
+    }
+    return w;
+  }();
+  static constexpr bool wrapped(std::uint16_t k) {
+    if constexpr (kinds == 0) {
+      return false;
+    } else {
+      return k < kinds && wrapped_kinds[k];
+    }
+  }
   struct Event {
     Type type;
     std::uint16_t kind;
@@ -50,7 +74,7 @@ class Writer {
 
     Event peek() const {
       if (next != none) return Event{tree.is_leaf(next) ? Type::leaf : Type::open, tree[next].kind, next};
-      if (parent != tree.root()) return Event{Type::close, 0, parent};
+      if (parent != tree.root()) return Event{wrapped(tree[parent].kind) ? Type::wrap : Type::close, tree[parent].kind, parent};
       return Event{Type::finished, 0, none};
     }
     void advance() {
@@ -60,9 +84,17 @@ class Writer {
       } else if (e.type == Type::open) {
         parent = next;
         next = tree[next].first_child;
-      } else if (e.type == Type::close) {
+      } else if (e.type == Type::close || e.type == Type::wrap) {
         next = tree[parent].next_sibling;
         parent = tree[parent].parent;
+      }
+      enter();
+    }
+    // Into any wrapped nodes that begin here: they have no event of their own until their children end.
+    void enter() {
+      while (next != none && !tree.is_leaf(next) && wrapped(tree[next].kind)) {
+        parent = next;
+        next = tree[next].first_child;
       }
     }
   };
@@ -126,6 +158,7 @@ class Writer {
     const std::uint32_t depth_limit = workspace.limits().return_depth;
     std::uint32_t depth = 0;
     Events events{tree, tree[tree.root()].first_child, tree.root()};
+    events.enter();
     std::uint32_t scur = 0;
     std::uint32_t idle = 0;
     std::uint32_t s = 0;
@@ -214,6 +247,7 @@ class Writer {
         }
         const Event next = events.peek();
         if (!fits(act, next)) return false;
+        if (act.kind == ActionKind::wrap && !holds(tree, next.node, act.value)) return false;
         if (act.kind == ActionKind::leaf) {
           const std::string_view text = tree.text(next.node);
           out.append(text.data(), text.size());
@@ -270,7 +304,7 @@ class Writer {
       for (std::uint32_t a = t.actions; a < t.actions + t.action_count; ++a) {
         const Action& act = G.actions[a];
         if (act.kind == ActionKind::leaf) return events.peek().type == Type::leaf ? events.tree.text(events.peek().node) : std::string_view{};
-        if (act.kind == ActionKind::open || act.kind == ActionKind::close) events.advance();
+        if (act.kind == ActionKind::open || act.kind == ActionKind::close || act.kind == ActionKind::wrap) events.advance();
       }
     }
     if (st.kind == StateKind::match && key) return first_key(st, o);
@@ -279,8 +313,15 @@ class Writer {
 
   static bool fits(const Action& a, const Event& e) {
     if (a.kind == ActionKind::close) return e.type == Type::close;
-    const Type want = a.kind == ActionKind::open ? Type::open : Type::leaf;
+    const Type want = a.kind == ActionKind::open ? Type::open : a.kind == ActionKind::wrap ? Type::wrap : Type::leaf;
     return e.type == want && e.kind == static_cast<std::uint16_t>(a.arg);
+  }
+
+  // Whether a wrap of count made node w: it has count children, or fewer and nothing before it to take.
+  static bool holds(const Tree& tree, std::uint32_t w, std::uint64_t count) {
+    std::uint64_t n = 0;
+    for (std::uint32_t x = tree[w].first_child; x != none && n <= count; x = tree[x].next_sibling) ++n;
+    return n == count || (n < count && tree[tree[w].parent].first_child == w);
   }
 
   // Whether the path through transition t, with c ahead after it, begins with event e.
@@ -288,7 +329,7 @@ class Writer {
     const Transition& tr = G.transitions[t];
     for (std::uint32_t a = tr.actions; a < tr.actions + tr.action_count; ++a) {
       const Action& act = G.actions[a];
-      if (act.kind == ActionKind::open || act.kind == ActionKind::leaf || act.kind == ActionKind::close) return fits(act, e);
+      if (detail::is_tree_action(act)) return fits(act, e);
     }
     if (tr.move == MoveKind::go) return state_begins(tr.target, e, rs, c, seen);
     if (tr.move == MoveKind::call) {

@@ -35,6 +35,8 @@ inline constexpr std::uint16_t root_kind = 0xFFFFu;
 
 // The node was made by leaf: it has text and no children. Without it a node is interior, even with none.
 inline constexpr std::uint16_t flag_leaf = 1u;
+// The node was made by wrap: its record comes after its children's in the array.
+inline constexpr std::uint16_t flag_wrapped = 2u;
 
 // The tree belongs to the caller, who may reuse it: reset() keeps the array's capacity.
 class Tree {
@@ -63,6 +65,10 @@ class Tree {
 // The sink that builds a tree from the engine's events; literal tokens and trivia it ignores. While a
 // node is open, its length field holds the index of its last child, so appending a child is one step
 // and the builder needs no stack of its own: the open nodes are the chain of parents.
+//
+// The records are in the order the events made them. Without wrap that is preorder. A wrapped node comes
+// after its children, so consumers follow the links, not the array. Every subtree is still one contiguous
+// range of the array while the parse runs, which is how wrap finds a child's previous sibling.
 class TreeBuilder {
  public:
   // Resets the tree to the source. A tree holds at most node_limit nodes, its root included.
@@ -85,6 +91,38 @@ class TreeBuilder {
   void literal(std::uint32_t, std::uint32_t) {}
   void trivia(std::uint32_t, std::uint32_t) {}
 
+  // The open node's last count children, or all it has if fewer, become the children of a new node.
+  void wrap(std::uint16_t kind, std::uint32_t count) {
+    std::vector<Node>& nodes = _tree._nodes;
+    const std::uint32_t last = nodes[_open].length;
+    if (last == none) {
+      // Nothing to wrap: an empty node at the open node's start.
+      append(kind, flag_wrapped, nodes[_open].offset, 0);
+      return;
+    }
+    std::uint32_t first = last;
+    std::uint32_t before = previous(last);
+    for (std::uint32_t taken = 1; taken < count && before != none; ++taken) {
+      first = before;
+      before = previous(first);
+    }
+    if (_full) return;
+    if (nodes.size() >= _limit) {
+      _full = true;
+      return;
+    }
+    const auto n = static_cast<std::uint32_t>(nodes.size());
+    const std::uint32_t offset = nodes[first].offset;
+    nodes.push_back(Node{kind, flag_wrapped, offset, nodes[last].offset + nodes[last].length - offset, _open, first, none});
+    for (std::uint32_t x = first; x != none; x = nodes[x].next_sibling) nodes[x].parent = n;
+    if (before == none) {
+      nodes[_open].first_child = n;
+    } else {
+      nodes[before].next_sibling = n;
+    }
+    nodes[_open].length = n;
+  }
+
   // The node limit is reached: the engine stops.
   bool full() const { return _full; }
 
@@ -99,6 +137,16 @@ class TreeBuilder {
     Node& node = _tree._nodes[_open];
     node.length = at > node.offset ? at - node.offset : 0;
     _open = node.parent;
+  }
+
+  // The sibling before x, a child of the open node: the record before x's range is in it.
+  std::uint32_t previous(std::uint32_t x) const {
+    const std::vector<Node>& nodes = _tree._nodes;
+    if (nodes[_open].first_child == x) return none;
+    while ((nodes[x].flags & flag_wrapped) != 0 && nodes[x].first_child != none) x = nodes[x].first_child;
+    std::uint32_t y = x - 1;
+    while (nodes[y].parent != _open) y = nodes[y].parent;
+    return y;
   }
 
   std::uint32_t append(std::uint16_t kind, std::uint16_t flags, std::uint32_t offset, std::uint32_t length) {

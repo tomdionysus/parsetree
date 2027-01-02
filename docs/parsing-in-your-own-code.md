@@ -113,6 +113,7 @@ struct Names {
   void literal(std::uint32_t from, std::uint32_t to) {}   // text the grammar fixes, such as "="
   void trivia(std::uint32_t from, std::uint32_t to) {}    // what a skip read
   bool full() const { return false; }                     // optional: true stops the parse
+  // void wrap(std::uint16_t kind, std::uint32_t count);  // needed only if the grammar wraps
 };
 
 parsetree::Workspace ws;
@@ -125,6 +126,12 @@ const parsetree::Result r = parsetree::parse<grammar>(input, ws, sink);
 - The `leaf`, `literal` and `trivia` events tile the input: they cover every
   byte once, in order.
 - When `full()` returns true, the parse stops with `Limit::nodes`.
+- A grammar that uses `wrap` sends `wrap(kind, count)`: the open node's last
+  `count` children, or all it has if fewer, become the children of a new node.
+  A sink for such a grammar must have the method; the build says so if not.
+- In the tree, follow the links (`first_child`, `next_sibling`), not the array:
+  the records are in the order the events made them, so a wrapped node (flag
+  `flag_wrapped`) comes after its children.
 - The tree builder is itself a sink like this one (`TreeBuilder` in
   `parsetree/tree.h`).
 

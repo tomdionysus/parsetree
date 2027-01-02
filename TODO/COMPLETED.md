@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2027-01-02
+
+- Wrap (decision 50): the `wrap(kind, count)` action, the event, the tree
+  builder's stackless wrap with `flag_wrapped`, the writer's wrapped nodes and
+  wrap events, the check `kind_opened_and_wrapped` with its compile-fail case,
+  and the guides and design section 6 (the array is no longer in preorder).
+  Gates, on the laptop: `./build/parsetree_tests` 79 of 79; the compile-time
+  checks reject each of 10 faults; `tools/ci.sh check` and `tools/ci.sh package` pass.
+
 ## 2027-01-01
 
 - codecov-action pinned at v7.2.0 (was v7.1.1), by hand in place of the Dependabot
