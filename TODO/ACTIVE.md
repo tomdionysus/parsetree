@@ -146,13 +146,59 @@ replaying it (section 7):
      as `unary(pre miss)` and state it. Also undecided: struct members must
      not be declared (a tag of 0, a `Compare` on D before the name, or name
      states of their own).
-   - Steps, each a passing commit: (1) translation unit, specifier keywords
-     and typedef names, declarators, parameters, initialisers, function
-     definitions, compound statements of declarations and expression
-     statements, with the expression tests moved into a function body;
-     (2) struct, union and enum specifiers; (3) type names, casts,
-     `sizeof (type)`, compound literals; (4) statements; K&R declaration
-     lists after that.
+   - Steps, each a passing commit: (1a) translation unit, specifier keywords
+     and typedef names, declarators, parameters, an assignment-expression as
+     initialiser, function definitions, compound statements of declarations
+     and expression statements, with the expression tests moved into a
+     function body; (1b) braced initialisers and designations; (2) struct,
+     union and enum specifiers; (3) type names, casts, `sizeof (type)`,
+     compound literals; (4) statements; K&R declaration lists after that.
+   - **Where step 1a stands (2027-01-02): drafted, not applied, never
+     compiled.** The new states are in `build/scratch/c99_top.inc` (the
+     forward declarations, registers, keyword sets, the helper `declaring`,
+     and every state from `External` to `Stray`; it replaces `c99.h` from
+     `struct Statement;` up to the comment before `Operand`) and the state
+     list in `build/scratch/c99_grammar.inc`. `c99.h` itself is unchanged
+     (293 lines, 25 states). Still to do: put them in, add the 22 kinds
+     after `unterminated` (declaration, function_definition,
+     compound_statement, storage_class, typedef_keyword, type_specifier,
+     type_qualifier, function_specifier, typedef_name, pointer, star,
+     array_declarator, bounds, function_declarator, parameters, parameter,
+     open_paren, group, ellipsis, comma, equals, init_declarator) with their
+     names, rewrite the header comment with the deviations, write the tests,
+     compile, and answer what the checks refuse. If the scratch is gone,
+     rebuild it from the points below.
+   - How the draft differs from the design above (where they differ, this
+     holds):
+     - A statement or block item is a call that leaves one node: `Block`
+       takes `}` or calls `Item`, resuming at `Block`. A declaration in a
+       block runs in the item's frame and returns at its `;`. `StatementEnd`
+       returns. Sub-statements (step 4) will call the same way.
+     - `Item` reads the first token of an expression itself, so it carries
+       the operand's four arms (bracket, prefix operator, the two quotes),
+       with two resume states (`ItemParen`, `ItemPrefixed`) that call on
+       into `Postfix` or `Question` with the comma's precedence and resume
+       at `StatementEnd`. Reason: a name pattern would take `sizeof`, and a
+       key in `Item` beside the same leaf reached through `no_match` is one
+       event from two outcomes, which the check refuses.
+     - A parameter is wrapped by a `Compare` on the abstract register when
+       its declarator ends (0 a declaration, 2 a parameter), so it ends
+       before the comma or bracket with no extra state.
+     - `no_match` and `end` of one state go to one stray state with no
+       actions, and the stray state's `no_match` and `end` carry the same
+       actions: otherwise `unclosed` is the first event of two outcomes.
+     - No `missing_name` for an absent declarator name: a declarator may be
+       abstract anywhere (a stated deviation). A declaration in a frame with
+       no name simply has no declarator child.
+     - An external declaration that begins with a name that is no typedef
+       name: a declaration without specifiers, inside an `error` node.
+     - A junk byte at file scope is a `stray` leaf up to whitespace.
+     - `[*]` is left as a unary operator without its operand, stated.
+     - Test helpers planned: `whole(input)` renders the root's children;
+       `parse(input)` puts the input in `void f(void) {` and `}` and renders
+       the compound statement's children; a third leaves the brace off for
+       the end-of-input cases, whose expected text gains the block's
+       `unclosed''`.
 
 **Done, from the maintainer (2027-01-02):** the languages and formats Argus
 handles are on the roadmap: the design's section 12 ("After the seven") and
