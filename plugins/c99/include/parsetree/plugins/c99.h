@@ -8,10 +8,10 @@
 #pragma once
 
 // C99 (ISO/IEC 9899:1999), preprocessed source, as a parsetree grammar. This is the hard slice, in progress:
-// so far a translation unit of declarations and function definitions (Annex A.2.2 and A.2.4) without
-// struct, union and enum specifiers, compound statements of declarations
-// and expression statements, and expressions (A.2.1) without casts, sizeof of a type name and compound
-// literals. Nothing here is complete C.
+// so far a translation unit of declarations and function definitions (Annex A.2.2 and A.2.4), struct,
+// union and enum specifiers among them, compound statements of declarations and expression statements,
+// and expressions (A.2.1) without casts, sizeof of a type name and compound literals. Nothing here is
+// complete C.
 //
 // A declaration holds its specifiers as leaves (a typedef name as a node round its identifier), then its
 // declarators with comma leaves between. A declarator nests as an expression does: a pointer holds its
@@ -24,8 +24,16 @@
 // it designates and holds its designators, each a subscript or an accessor leaf and a name, and the
 // equals sign. A function definition has the children of a declaration, then the compound statement.
 //
-// Names are kept in symbol table 0: tag 1 a typedef name, tag 2 any other. A name is looked up where the
-// grammar cannot tell a typedef name from another identifier: at the start of an external declaration, a
+// A struct or union specifier holds its keyword, its tag and its members, a node of member declarations;
+// a bit-field is a node of the declarator, if it has one, the colon and the width. An enum specifier holds
+// its keyword, its tag and its enumerators, a node of enumeration constants with comma leaves between; a
+// constant given a value is an enumerator of the name, the equals sign and the value. A specifier without
+// a tag lacks a body only in error, with a missing_name leaf, and an empty member or enumerator list is an
+// error node round it.
+//
+// Names are kept in symbol table 0: tag 1 a typedef name, tag 2 any other, enumeration constants among
+// them (6.2.3). Tags and members have name spaces of their own and are not kept. A name is looked up where
+// the grammar cannot tell a typedef name from another identifier: at the start of an external declaration, a
 // block item and a parameter, among specifiers while no type specifier has been seen (6.7.2p2 then makes
 // it the declarator), and after the bracket that may open a parameter list or a group (6.7.5.3p11).
 //
@@ -51,6 +59,7 @@
 // - A function body is taken after any outermost declarator whose parameter list follows its bare name,
 //   also after an earlier declarator and a comma.
 // - In an array declarator, [*] is read as a unary operator without its operand.
+// - A member declaration may hold any declaration specifier; under typedef its names are declared.
 
 #include <cstdint>
 
@@ -117,13 +126,21 @@ enum class Kind : std::uint16_t {
   init_declarator,
   initializer_list,
   designation,
+  struct_specifier,
+  struct_keyword,
+  members,
+  bit_field,
+  enum_specifier,
+  enum_keyword,
+  enumerators,
+  enumerator,
 };
 
 }  // namespace parsetree::plugins::c99
 
 template <>
 struct parsetree::KindNames<parsetree::plugins::c99::Kind> {
-  static constexpr std::array<std::string_view, 58> names{"identifier",
+  static constexpr std::array<std::string_view, 66> names{"identifier",
                                                           "constant",
                                                           "prefix_operator",
                                                           "postfix_operator",
@@ -180,7 +197,15 @@ struct parsetree::KindNames<parsetree::plugins::c99::Kind> {
                                                           "equals",
                                                           "init_declarator",
                                                           "initializer_list",
-                                                          "designation"};
+                                                          "designation",
+                                                          "struct_specifier",
+                                                          "struct_keyword",
+                                                          "members",
+                                                          "bit_field",
+                                                          "enum_specifier",
+                                                          "enum_keyword",
+                                                          "enumerators",
+                                                          "enumerator"};
 };
 
 namespace parsetree::plugins::c99 {
@@ -238,6 +263,36 @@ struct Designators;
 struct DesignatorClose;
 struct DesignatorName;
 struct Element;
+struct DeclaratorWhich;
+struct FieldName;
+struct PointerWhich;
+struct FieldPointerName;
+struct GroupNameWhich;
+struct FieldGroupName;
+struct EndWhich;
+struct StructTag;
+struct StructBody;
+struct StructOpen;
+struct StructDone;
+struct MembersFirst;
+struct Members;
+struct MemberType;
+struct MemberTypeIs;
+struct MemberBad;
+struct MemberStray;
+struct MemberEnd;
+struct MemberEndStray;
+struct BitFieldWhich;
+struct EnumTag;
+struct EnumBody;
+struct EnumOpen;
+struct EnumFirst;
+struct EnumItem;
+struct EnumeratorName;
+struct EnumeratorValue;
+struct Enumerated;
+struct EnumNext;
+struct EnumStray;
 struct PointerTail;
 struct PointerName;
 struct PointerEnd;
@@ -298,8 +353,8 @@ struct CharacterBad;
 // parameter list being read; whether a type specifier has been seen; the tag a declared name gets, 1
 // under typedef and 2 otherwise; 0 in a declaration and 2 in a parameter, where a declarator may be
 // abstract; whether the parameter list being read leaves its scope at its closing bracket; and 1 in an
-// external declaration outside every parameter list and body; and the children of the designation being
-// read.
+// external declaration outside every parameter list and body; the children of the designation being
+// read; and whether the member being read has a declarator. A member's tag is 0: it is not declared.
 inline constexpr Reg in_pointer = frame(2);
 inline constexpr Reg core = frame(3);
 inline constexpr Reg children = frame(4);
@@ -310,6 +365,7 @@ inline constexpr Reg abstract = frame(8);
 inline constexpr Reg pops = frame(9);
 inline constexpr Reg outermost = frame(10);
 inline constexpr Reg designators = frame(11);
+inline constexpr Reg named = frame(12);
 // Global: what the last lookup found; whether the declarator so far is a bare name; and whether a
 // parameter list's scope was left open for a function body that may follow.
 inline constexpr Reg found = reg(0);
@@ -323,6 +379,9 @@ inline constexpr auto typedef_keys = on("typedef");
 inline constexpr auto type_keys = on("void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool", "_Complex", "_Imaginary");
 inline constexpr auto qualifier_keys = on("const", "restrict", "volatile");
 inline constexpr auto function_keys = on("inline");
+// 6.7.2.1 and 6.7.2.2: the keywords that begin a struct, union or enum specifier.
+inline constexpr auto struct_keys = on("struct", "union");
+inline constexpr auto enum_keys = on("enum");
 
 // What the first specifier of a declaration or parameter sets: the children so far, whether a type
 // specifier was seen, the tag its names get, whether its declarators may be abstract, and whether it is
@@ -337,12 +396,15 @@ constexpr auto declaring(const A& arm, std::uint64_t count, std::uint64_t type, 
 struct External : Match {
   static constexpr auto skip = space;
   static constexpr ByteSet boundary = word;
-  static constexpr auto rule = match(declaring(storage_keys >> leaf(Kind::storage_class), 1, 0, 2, 0, 1) >> call<Specifiers, External>(),
-                                     declaring(typedef_keys >> leaf(Kind::typedef_keyword), 1, 0, 1, 0, 1) >> call<Specifiers, External>(),
-                                     declaring(type_keys >> leaf(Kind::type_specifier), 1, 1, 2, 0, 1) >> call<Specifiers, External>(),
-                                     declaring(qualifier_keys >> leaf(Kind::type_qualifier), 1, 0, 2, 0, 1) >> call<Specifiers, External>(),
-                                     declaring(function_keys >> leaf(Kind::function_specifier), 1, 0, 2, 0, 1) >> call<Specifiers, External>(),
-                                     no_match >> go<ExternalName>(), end >> stop());
+  static constexpr auto rule =
+      match(declaring(storage_keys >> leaf(Kind::storage_class), 1, 0, 2, 0, 1) >> call<Specifiers, External>(),
+            declaring(typedef_keys >> leaf(Kind::typedef_keyword), 1, 0, 1, 0, 1) >> call<Specifiers, External>(),
+            declaring(type_keys >> leaf(Kind::type_specifier), 1, 1, 2, 0, 1) >> call<Specifiers, External>(),
+            declaring(qualifier_keys >> leaf(Kind::type_qualifier), 1, 0, 2, 0, 1) >> call<Specifiers, External>(),
+            declaring(function_keys >> leaf(Kind::function_specifier), 1, 0, 2, 0, 1) >> call<Specifiers, External>(),
+            declaring(struct_keys >> open(Kind::struct_specifier) >> leaf(Kind::struct_keyword), 1, 1, 2, 0, 1) >> call<StructTag, External>(),
+            declaring(enum_keys >> open(Kind::enum_specifier) >> leaf(Kind::enum_keyword), 1, 1, 2, 0, 1) >> call<EnumTag, External>(),
+            no_match >> go<ExternalName>(), end >> stop());
 };
 struct ExternalName : Pattern {
   static constexpr auto skip = space;
@@ -373,18 +435,20 @@ struct ExternalStray : Span {
 struct Specifiers : Match {
   static constexpr auto skip = space;
   static constexpr ByteSet boundary = word;
-  static constexpr auto rule = match(storage_keys >> leaf(Kind::storage_class) >> add(children, 1) >> go<Specifiers>(),
-                                     typedef_keys >> leaf(Kind::typedef_keyword) >> add(children, 1) >> set(tag, 1) >> go<Specifiers>(),
-                                     type_keys >> leaf(Kind::type_specifier) >> add(children, 1) >> set(typed, 1) >> go<Specifiers>(),
-                                     qualifier_keys >> leaf(Kind::type_qualifier) >> add(children, 1) >> go<Specifiers>(),
-                                     function_keys >> leaf(Kind::function_specifier) >> add(children, 1) >> go<Specifiers>(),
-                                     on("*") >> leaf(Kind::star) >> set(in_pointer, 1) >> call<PointerTail, AfterDeclarator>(),
-                                     on("(") >> leaf(Kind::open_paren) >> set(core, 1) >> set(listed, 1) >> set(pops, 1) >> call<GroupStart, AfterDeclarator>(),
-                                     on("[") >> open(Kind::bounds) >> set(core, 1) >> call<ArrayStart, AfterDeclarator>(), no_match >> go<SpecifiersWhich>(),
-                                     end >> go<SpecifiersWhich>());
+  static constexpr auto rule = match(
+      storage_keys >> leaf(Kind::storage_class) >> add(children, 1) >> go<Specifiers>(),
+      typedef_keys >> leaf(Kind::typedef_keyword) >> add(children, 1) >> set(tag, 1) >> go<Specifiers>(),
+      type_keys >> leaf(Kind::type_specifier) >> add(children, 1) >> set(typed, 1) >> go<Specifiers>(),
+      qualifier_keys >> leaf(Kind::type_qualifier) >> add(children, 1) >> go<Specifiers>(),
+      function_keys >> leaf(Kind::function_specifier) >> add(children, 1) >> go<Specifiers>(),
+      struct_keys >> open(Kind::struct_specifier) >> leaf(Kind::struct_keyword) >> add(children, 1) >> set(typed, 1) >> go<StructTag>(),
+      enum_keys >> open(Kind::enum_specifier) >> leaf(Kind::enum_keyword) >> add(children, 1) >> set(typed, 1) >> go<EnumTag>(),
+      on("*") >> leaf(Kind::star) >> set(in_pointer, 1) >> call<PointerTail, AfterDeclarator>(),
+      on("(") >> leaf(Kind::open_paren) >> set(core, 1) >> set(listed, 1) >> set(pops, 1) >> call<GroupStart, AfterDeclarator>(),
+      on("[") >> open(Kind::bounds) >> set(core, 1) >> call<ArrayStart, AfterDeclarator>(), no_match >> go<SpecifiersWhich>(), end >> go<SpecifiersWhich>());
 };
 struct SpecifiersWhich : Compare {
-  static constexpr auto rule = compare(typed, 0u, less >> go<MaybeType>(), equal >> go<MaybeType>(), greater >> go<DeclaratorName>());
+  static constexpr auto rule = compare(typed, 0u, less >> go<MaybeType>(), equal >> go<MaybeType>(), greater >> go<DeclaratorWhich>());
 };
 struct MaybeType : Pattern {
   static constexpr auto skip = space;
@@ -403,14 +467,186 @@ struct DeclaratorName : Pattern {
       pattern(name, matched >> leaf(Kind::identifier) >> declare(symbols, tag) >> set(bare, 1) >> set(core, 2) >> call<Suffix, AfterDeclarator>(),
               no_match >> go<DeclaratorDone>(), end >> leaf(Kind::truncated) >> add(children, 1) >> go<DeclaratorDone>());
 };
+// A member's name is not declared (6.2.3): where a declarator's name is read, a member's is read by a
+// twin state without the declaration.
+struct DeclaratorWhich : Compare {
+  static constexpr auto rule = compare(tag, 1u, less >> go<FieldName>(), equal >> go<DeclaratorName>(), greater >> go<DeclaratorName>());
+};
+struct FieldName : Pattern {
+  static constexpr auto skip = space;
+  static constexpr auto rule = pattern(name, matched >> leaf(Kind::identifier) >> set(bare, 1) >> set(core, 2) >> call<Suffix, AfterDeclarator>(),
+                                       no_match >> go<DeclaratorDone>(), end >> leaf(Kind::truncated) >> add(children, 1) >> go<DeclaratorDone>());
+};
+struct PointerWhich : Compare {
+  static constexpr auto rule = compare(tag, 1u, less >> go<FieldPointerName>(), equal >> go<PointerName>(), greater >> go<PointerName>());
+};
+struct FieldPointerName : Pattern {
+  static constexpr auto skip = space;
+  static constexpr auto rule = pattern(name, matched >> leaf(Kind::identifier) >> set(bare, 1) >> set(core, 2) >> call<Suffix, PointerEnd>(),
+                                       no_match >> wrap(Kind::pointer, in_pointer) >> set(bare, 0) >> ret(),
+                                       end >> leaf(Kind::truncated) >> add(in_pointer, 1) >> wrap(Kind::pointer, in_pointer) >> set(bare, 0) >> ret());
+};
+struct GroupNameWhich : Compare {
+  static constexpr auto rule = compare(tag, 1u, less >> go<FieldGroupName>(), equal >> go<GroupName>(), greater >> go<GroupName>());
+};
+struct FieldGroupName : Pattern {
+  static constexpr auto skip = space;
+  static constexpr auto rule = pattern(name, matched >> leaf(Kind::identifier) >> set(bare, 1) >> set(core, 2) >> call<Suffix, GroupClose>(),
+                                       no_match >> leaf(Kind::missing_name) >> go<GroupClose>(), end >> leaf(Kind::truncated) >> go<GroupClose>());
+};
+// After a declarator a member's declaration goes on as 6.7.2.1 has it, and any other as 6.7 has it. The
+// tag is asked first, since a struct may stand in a parameter list whose scope was left open.
+struct EndWhich : Compare {
+  static constexpr auto rule = compare(tag, 1u, less >> go<MemberEnd>(), equal >> go<Deferred>(), greater >> go<Deferred>());
+};
+
+// 6.7.2.1, struct-or-union-specifier after its keyword: a tag, members, or both. The specifier's states
+// run in the frame of the declaration it stands in, and go back to that declaration's specifiers.
+struct StructTag : Pattern {
+  static constexpr auto skip = space;
+  static constexpr auto rule = pattern(name, matched >> leaf(Kind::identifier) >> go<StructBody>(), no_match >> go<StructOpen>(),
+                                       end >> leaf(Kind::truncated) >> close() >> go<Specifiers>());
+};
+struct StructBody : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on("{") >> open(Kind::members) >> set(named, 0) >> call<MembersFirst, StructDone>(),
+                                     no_match >> close() >> go<Specifiers>(), end >> close() >> go<Specifiers>());
+};
+// Without a tag the members are required.
+struct StructOpen : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule =
+      match(on("{") >> open(Kind::members) >> set(named, 0) >> call<MembersFirst, StructDone>(),
+            no_match >> leaf(Kind::missing_name) >> close() >> go<Specifiers>(), end >> leaf(Kind::missing_name) >> close() >> go<Specifiers>());
+};
+struct StructDone : Take {
+  static constexpr auto rule = take(0u, done >> close() >> go<Specifiers>(), end >> stop());
+};
+// 6.7.2.1: a struct-declaration-list holds at least one member declaration, and an empty one is an error
+// node round it.
+struct MembersFirst : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on("}") >> close() >> wrap(Kind::error, 1) >> ret(), no_match >> go<Members>(), end >> go<Members>());
+};
+// 6.7.2.1, struct-declaration-list: member declarations up to the closing brace, each read by a call that
+// leaves one node. A member's names get tag 0, and under typedef 1.
+struct Members : Match {
+  static constexpr auto skip = space;
+  static constexpr ByteSet boundary = word;
+  static constexpr auto rule =
+      match(on("}") >> close() >> ret(), declaring(storage_keys >> leaf(Kind::storage_class), 1, 0, 0, 0, 0) >> call<Specifiers, Members>(),
+            declaring(typedef_keys >> leaf(Kind::typedef_keyword), 1, 0, 1, 0, 0) >> call<Specifiers, Members>(),
+            declaring(type_keys >> leaf(Kind::type_specifier), 1, 1, 0, 0, 0) >> call<Specifiers, Members>(),
+            declaring(qualifier_keys >> leaf(Kind::type_qualifier), 1, 0, 0, 0, 0) >> call<Specifiers, Members>(),
+            declaring(function_keys >> leaf(Kind::function_specifier), 1, 0, 0, 0, 0) >> call<Specifiers, Members>(),
+            declaring(struct_keys >> open(Kind::struct_specifier) >> leaf(Kind::struct_keyword), 1, 1, 0, 0, 0) >> call<StructTag, Members>(),
+            declaring(enum_keys >> open(Kind::enum_specifier) >> leaf(Kind::enum_keyword), 1, 1, 0, 0, 0) >> call<EnumTag, Members>(),
+            no_match >> go<MemberType>(), end >> leaf(Kind::unclosed) >> close() >> ret());
+};
+struct MemberType : Pattern {
+  static constexpr auto skip = space;
+  static constexpr auto rule = pattern(name, matched >> leaf(Kind::identifier) >> lookup(symbols, found) >> go<MemberTypeIs>(), no_match >> go<MemberStray>(),
+                                       end >> leaf(Kind::truncated) >> wrap(Kind::error, 1) >> leaf(Kind::unclosed) >> close() >> ret());
+};
+// A typedef name begins a member declaration. Any other name is taken for a declarator without
+// specifiers, as at file scope, and what is read from it is an error node.
+struct MemberTypeIs : Compare {
+  static constexpr auto rule =
+      compare(found, 1u, less >> set(children, 0) >> set(typed, 0) >> set(tag, 0) >> set(abstract, 0) >> set(outermost, 0) >> call<Unspecified, MemberBad>(),
+              declaring(equal >> wrap(Kind::typedef_name, 1), 1, 1, 0, 0, 0) >> call<Specifiers, Members>(),
+              greater >> set(children, 0) >> set(typed, 0) >> set(tag, 0) >> set(abstract, 0) >> set(outermost, 0) >> call<Unspecified, MemberBad>());
+};
+struct MemberBad : Take {
+  static constexpr auto rule = take(0u, done >> wrap(Kind::error, 1) >> go<Members>(), end >> stop());
+};
+// What begins no member declaration, up to a closing brace or whitespace.
+struct MemberStray : Span {
+  static constexpr auto rule = span(~bytes("} \t\n\r\f\v"), matched >> leaf(Kind::stray) >> go<Members>(), no_match >> leaf(Kind::unclosed) >> close() >> ret(),
+                                    end >> leaf(Kind::unclosed) >> close() >> ret());
+};
+// 6.7.2.1, what follows a member's declarator: the end of the declaration, another declarator, or the
+// width of a bit-field, a constant-expression.
+struct MemberEnd : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule =
+      match(on(";") >> wrap(Kind::declaration, children) >> ret(), on(",") >> leaf(Kind::comma) >> add(children, 1) >> set(named, 0) >> go<NextDeclarator>(),
+            on(":") >> leaf(Kind::colon) >> set(frame(0), 3) >> call<Operand, BitFieldWhich>(), no_match >> go<MemberEndStray>(), end >> go<MemberEndStray>());
+};
+// What no member declaration could take, up to a semicolon, a brace or whitespace. Before a brace or the
+// end of input the declaration ends without its semicolon.
+struct MemberEndStray : Span {
+  static constexpr auto rule = span(~bytes(";{} \t\n\r\f\v"), matched >> leaf(Kind::stray) >> add(children, 1) >> go<MemberEnd>(),
+                                    no_match >> leaf(Kind::unclosed) >> add(children, 1) >> wrap(Kind::declaration, children) >> ret(),
+                                    end >> leaf(Kind::unclosed) >> add(children, 1) >> wrap(Kind::declaration, children) >> ret());
+};
+// A bit-field is one node of its declarator, if it has one, the colon and the width.
+struct BitFieldWhich : Compare {
+  static constexpr auto rule = compare(named, 1u, less >> wrap(Kind::bit_field, 2) >> add(children, 1) >> go<MemberEnd>(),
+                                       equal >> wrap(Kind::bit_field, 3) >> go<MemberEnd>(), greater >> wrap(Kind::bit_field, 3) >> go<MemberEnd>());
+};
+
+// 6.7.2.2, enum-specifier after its keyword: a tag, enumerators, or both.
+struct EnumTag : Pattern {
+  static constexpr auto skip = space;
+  static constexpr auto rule = pattern(name, matched >> leaf(Kind::identifier) >> go<EnumBody>(), no_match >> go<EnumOpen>(),
+                                       end >> leaf(Kind::truncated) >> close() >> go<Specifiers>());
+};
+struct EnumBody : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule =
+      match(on("{") >> open(Kind::enumerators) >> go<EnumFirst>(), no_match >> close() >> go<Specifiers>(), end >> close() >> go<Specifiers>());
+};
+struct EnumOpen : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on("{") >> open(Kind::enumerators) >> go<EnumFirst>(), no_match >> leaf(Kind::missing_name) >> close() >> go<Specifiers>(),
+                                     end >> leaf(Kind::missing_name) >> close() >> go<Specifiers>());
+};
+// 6.7.2.2, enumerator-list: at least one enumerator, with commas between and one allowed after the last.
+// An empty list is an error node round it.
+struct EnumFirst : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule =
+      match(on("}") >> close() >> wrap(Kind::error, 1) >> close() >> go<Specifiers>(), no_match >> go<EnumeratorName>(), end >> go<EnumeratorName>());
+};
+struct EnumItem : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on("}") >> close() >> close() >> go<Specifiers>(), no_match >> go<EnumeratorName>(), end >> go<EnumeratorName>());
+};
+// An enumeration constant is an ordinary identifier, in scope from its enumerator (6.2.1p7).
+struct EnumeratorName : Pattern {
+  static constexpr auto skip = space;
+  static constexpr auto rule = pattern(name, matched >> leaf(Kind::identifier) >> declare(symbols, std::uint64_t{2}) >> go<EnumeratorValue>(),
+                                       no_match >> leaf(Kind::missing_name) >> go<EnumeratorValue>(), end >> leaf(Kind::truncated) >> go<EnumeratorValue>());
+};
+struct EnumeratorValue : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule =
+      match(on("=") >> leaf(Kind::equals) >> set(frame(0), 3) >> call<Operand, Enumerated>(), no_match >> go<EnumNext>(), end >> go<EnumNext>());
+};
+struct Enumerated : Take {
+  static constexpr auto rule = take(0u, done >> wrap(Kind::enumerator, 3) >> go<EnumNext>(), end >> stop());
+};
+struct EnumNext : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on(",") >> leaf(Kind::comma) >> go<EnumItem>(), on("}") >> close() >> close() >> go<Specifiers>(),
+                                     no_match >> go<EnumStray>(), end >> go<EnumStray>());
+};
+// What no enumerator could take, up to a comma, a semicolon, a closing brace or whitespace, joined to the
+// enumerator before it. Before a semicolon or the end of input the list ends without its brace.
+struct EnumStray : Span {
+  static constexpr auto rule =
+      span(~bytes(",;} \t\n\r\f\v"), matched >> leaf(Kind::stray) >> wrap(Kind::error, 2) >> go<EnumNext>(),
+           no_match >> leaf(Kind::unclosed) >> close() >> close() >> go<Specifiers>(), end >> leaf(Kind::unclosed) >> close() >> close() >> go<Specifiers>());
+};
+
 // Every declarator is read by a call and leaves one node, counted here.
 struct AfterDeclarator : Take {
-  static constexpr auto rule = take(0u, done >> add(children, 1) >> go<DeclaratorDone>(), end >> stop());
+  static constexpr auto rule = take(0u, done >> add(children, 1) >> set(named, 1) >> go<DeclaratorDone>(), end >> stop());
 };
 // A parameter ends with its declarator, before the comma or bracket after it.
 struct DeclaratorDone : Compare {
   static constexpr auto rule =
-      compare(abstract, 1u, less >> go<Deferred>(), equal >> wrap(Kind::parameter, children) >> ret(), greater >> wrap(Kind::parameter, children) >> ret());
+      compare(abstract, 1u, less >> go<EndWhich>(), equal >> wrap(Kind::parameter, children) >> ret(), greater >> wrap(Kind::parameter, children) >> ret());
 };
 // 6.9.1: where a parameter list's scope was left open, a body may follow, and the scope is the body's.
 struct Deferred : Compare {
@@ -444,7 +680,7 @@ struct NextDeclarator : Match {
   static constexpr auto skip = space;
   static constexpr auto rule = match(on("*") >> leaf(Kind::star) >> set(in_pointer, 1) >> call<PointerTail, AfterDeclarator>(),
                                      on("(") >> leaf(Kind::open_paren) >> set(core, 1) >> set(listed, 1) >> set(pops, 1) >> call<GroupStart, AfterDeclarator>(),
-                                     no_match >> go<DeclaratorName>(), end >> go<DeclaratorName>());
+                                     no_match >> go<DeclaratorWhich>(), end >> go<DeclaratorWhich>());
 };
 struct Initialised : Take {
   static constexpr auto rule = take(0u, done >> wrap(Kind::init_declarator, 3) >> go<DeclarationEnd>(), end >> stop());
@@ -524,7 +760,7 @@ struct PointerTail : Match {
       match(qualifier_keys >> leaf(Kind::type_qualifier) >> add(in_pointer, 1) >> go<PointerTail>(),
             on("*") >> leaf(Kind::star) >> set(in_pointer, 1) >> call<PointerTail, PointerEnd>(),
             on("(") >> leaf(Kind::open_paren) >> set(core, 1) >> set(listed, 1) >> set(pops, 1) >> call<GroupStart, PointerEnd>(),
-            on("[") >> open(Kind::bounds) >> set(core, 1) >> call<ArrayStart, PointerEnd>(), no_match >> go<PointerName>(), end >> go<PointerName>());
+            on("[") >> open(Kind::bounds) >> set(core, 1) >> call<ArrayStart, PointerEnd>(), no_match >> go<PointerWhich>(), end >> go<PointerWhich>());
 };
 struct PointerName : Pattern {
   static constexpr auto skip = space;
@@ -543,19 +779,22 @@ struct PointerEnd : Take {
 struct GroupStart : Match {
   static constexpr auto skip = space;
   static constexpr ByteSet boundary = word;
-  static constexpr auto rule =
-      match(on(")") >> wrap(Kind::parameters, 1) >> wrap(Kind::function_declarator, 1) >> set(core, 2) >> set(bare, 0) >> go<Suffix>(),
-            declaring(storage_keys >> leaf(Kind::storage_class) >> scope_push(symbols), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
-            declaring(typedef_keys >> leaf(Kind::typedef_keyword) >> scope_push(symbols), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
-            declaring(type_keys >> leaf(Kind::type_specifier) >> scope_push(symbols), 1, 1, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
-            declaring(qualifier_keys >> leaf(Kind::type_qualifier) >> scope_push(symbols), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
-            declaring(function_keys >> leaf(Kind::function_specifier) >> scope_push(symbols), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
-            on("*") >> leaf(Kind::star) >> set(in_pointer, 1) >> call<PointerTail, GroupClose>(),
-            on("(") >> leaf(Kind::open_paren) >> set(core, 1) >> set(listed, 1) >> set(pops, 1) >> call<GroupStart, GroupClose>(),
-            on("[") >> open(Kind::bounds) >> set(core, 1) >> call<ArrayStart, GroupClose>(), no_match >> go<GroupWhich>(), end >> go<GroupWhich>());
+  static constexpr auto rule = match(
+      on(")") >> wrap(Kind::parameters, 1) >> wrap(Kind::function_declarator, 1) >> set(core, 2) >> set(bare, 0) >> go<Suffix>(),
+      declaring(storage_keys >> leaf(Kind::storage_class) >> scope_push(symbols), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
+      declaring(typedef_keys >> leaf(Kind::typedef_keyword) >> scope_push(symbols), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
+      declaring(type_keys >> leaf(Kind::type_specifier) >> scope_push(symbols), 1, 1, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
+      declaring(qualifier_keys >> leaf(Kind::type_qualifier) >> scope_push(symbols), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
+      declaring(function_keys >> leaf(Kind::function_specifier) >> scope_push(symbols), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
+      declaring(struct_keys >> open(Kind::struct_specifier) >> leaf(Kind::struct_keyword) >> scope_push(symbols), 1, 1, 2, 2, 0) >>
+          call<StructTag, ParameterNext>(),
+      declaring(enum_keys >> open(Kind::enum_specifier) >> leaf(Kind::enum_keyword) >> scope_push(symbols), 1, 1, 2, 2, 0) >> call<EnumTag, ParameterNext>(),
+      on("*") >> leaf(Kind::star) >> set(in_pointer, 1) >> call<PointerTail, GroupClose>(),
+      on("(") >> leaf(Kind::open_paren) >> set(core, 1) >> set(listed, 1) >> set(pops, 1) >> call<GroupStart, GroupClose>(),
+      on("[") >> open(Kind::bounds) >> set(core, 1) >> call<ArrayStart, GroupClose>(), no_match >> go<GroupWhich>(), end >> go<GroupWhich>());
 };
 struct GroupWhich : Compare {
-  static constexpr auto rule = compare(abstract, 0u, less >> go<GroupName>(), equal >> go<GroupName>(), greater >> go<GroupMaybeType>());
+  static constexpr auto rule = compare(abstract, 0u, less >> go<GroupNameWhich>(), equal >> go<GroupNameWhich>(), greater >> go<GroupMaybeType>());
 };
 struct GroupName : Pattern {
   static constexpr auto skip = space;
@@ -628,6 +867,8 @@ struct ParameterFirst : Match {
             declaring(type_keys >> leaf(Kind::type_specifier), 1, 1, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
             declaring(qualifier_keys >> leaf(Kind::type_qualifier), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
             declaring(function_keys >> leaf(Kind::function_specifier), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
+            declaring(struct_keys >> open(Kind::struct_specifier) >> leaf(Kind::struct_keyword), 1, 1, 2, 2, 0) >> call<StructTag, ParameterNext>(),
+            declaring(enum_keys >> open(Kind::enum_specifier) >> leaf(Kind::enum_keyword), 1, 1, 2, 2, 0) >> call<EnumTag, ParameterNext>(),
             on("...") >> leaf(Kind::ellipsis) >> add(listed, 1) >> go<ParameterSeparator>(), no_match >> go<ParameterName>(), end >> go<ParameterName>());
 };
 struct ParameterAfterComma : Match {
@@ -639,6 +880,8 @@ struct ParameterAfterComma : Match {
             declaring(type_keys >> leaf(Kind::type_specifier), 1, 1, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
             declaring(qualifier_keys >> leaf(Kind::type_qualifier), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
             declaring(function_keys >> leaf(Kind::function_specifier), 1, 0, 2, 2, 0) >> call<Specifiers, ParameterNext>(),
+            declaring(struct_keys >> open(Kind::struct_specifier) >> leaf(Kind::struct_keyword), 1, 1, 2, 2, 0) >> call<StructTag, ParameterNext>(),
+            declaring(enum_keys >> open(Kind::enum_specifier) >> leaf(Kind::enum_keyword), 1, 1, 2, 2, 0) >> call<EnumTag, ParameterNext>(),
             on("...") >> leaf(Kind::ellipsis) >> add(listed, 1) >> go<ParameterSeparator>(), no_match >> go<ParameterName>(), end >> go<ParameterName>());
 };
 struct ParameterName : Pattern {
@@ -689,6 +932,8 @@ struct Item : Match {
             declaring(type_keys >> leaf(Kind::type_specifier), 1, 1, 2, 0, 0) >> go<Specifiers>(),
             declaring(qualifier_keys >> leaf(Kind::type_qualifier), 1, 0, 2, 0, 0) >> go<Specifiers>(),
             declaring(function_keys >> leaf(Kind::function_specifier), 1, 0, 2, 0, 0) >> go<Specifiers>(),
+            declaring(struct_keys >> open(Kind::struct_specifier) >> leaf(Kind::struct_keyword), 1, 1, 2, 0, 0) >> go<StructTag>(),
+            declaring(enum_keys >> open(Kind::enum_specifier) >> leaf(Kind::enum_keyword), 1, 1, 2, 0, 0) >> go<EnumTag>(),
             on("(") >> open(Kind::parenthesised) >> set(frame(0), 1) >> call<Operand, ItemParen>(),
             on("++", "--", "&", "*", "+", "-", "~", "!", "sizeof") >> leaf(Kind::prefix_operator) >> set(frame(0), 14) >> call<Operand, ItemPrefixed>(),
             on("\"", "L\"") >> open(Kind::string) >> leaf(Kind::quote) >> set(frame(0), 1) >> call<String, StatementEnd>(),
@@ -873,19 +1118,22 @@ struct Joined : Take {
 
 }  // namespace states
 
-inline constexpr auto grammar =
-    parsetree::grammar<Kind, states::External, states::ExternalName, states::ExternalIs, states::Unspecified, states::ExternalBad, states::ExternalStray,
-                       states::Specifiers, states::SpecifiersWhich, states::MaybeType, states::IsType, states::DeclaratorName, states::AfterDeclarator,
-                       states::DeclaratorDone, states::Deferred, states::Body, states::Defined, states::DeclarationEnd, states::DeclarationStray,
-                       states::NextDeclarator, states::Initialised, states::Initialiser, states::ListStart, states::ListItem, states::ListNext,
-                       states::ListStray, states::Designators, states::DesignatorClose, states::DesignatorName, states::Element, states::PointerTail,
-                       states::PointerName, states::PointerEnd, states::GroupStart, states::GroupWhich, states::GroupName, states::GroupMaybeType,
-                       states::GroupIsType, states::GroupClose, states::Suffix, states::ArrayStart, states::ArrayClose, states::ListKind, states::ListTop,
-                       states::ParameterFirst, states::ParameterAfterComma, states::ParameterName, states::ParameterIs, states::ParameterNext,
-                       states::ParameterSeparator, states::ListEnd, states::Block, states::Item, states::ItemParen, states::ItemPrefixed, states::ItemName,
-                       states::ItemIs, states::ItemConstant, states::ItemStray, states::StatementEnd, states::Stray, states::Operand, states::Prefixed,
-                       states::ParenClose, states::Name, states::Constant, states::Postfix, states::SubscriptClose, states::ArgumentFirst, states::ArgumentNext,
-                       states::Member, states::Question, states::Colon, states::Conditional, states::Binary, states::Joined, states::String,
-                       states::StringClose, states::StringBad, states::StringNext, states::Character, states::CharacterClose, states::CharacterBad>();
+inline constexpr auto grammar = parsetree::grammar<
+    Kind, states::External, states::ExternalName, states::ExternalIs, states::Unspecified, states::ExternalBad, states::ExternalStray, states::Specifiers,
+    states::SpecifiersWhich, states::MaybeType, states::IsType, states::DeclaratorName, states::AfterDeclarator, states::DeclaratorDone, states::Deferred,
+    states::Body, states::Defined, states::DeclarationEnd, states::DeclarationStray, states::NextDeclarator, states::DeclaratorWhich, states::FieldName,
+    states::PointerWhich, states::FieldPointerName, states::GroupNameWhich, states::FieldGroupName, states::EndWhich, states::StructTag, states::StructBody,
+    states::StructOpen, states::StructDone, states::MembersFirst, states::Members, states::MemberType, states::MemberTypeIs, states::MemberBad,
+    states::MemberStray, states::MemberEnd, states::MemberEndStray, states::BitFieldWhich, states::EnumTag, states::EnumBody, states::EnumOpen,
+    states::EnumFirst, states::EnumItem, states::EnumeratorName, states::EnumeratorValue, states::Enumerated, states::EnumNext, states::EnumStray,
+    states::Initialised, states::Initialiser, states::ListStart, states::ListItem, states::ListNext, states::ListStray, states::Designators,
+    states::DesignatorClose, states::DesignatorName, states::Element, states::PointerTail, states::PointerName, states::PointerEnd, states::GroupStart,
+    states::GroupWhich, states::GroupName, states::GroupMaybeType, states::GroupIsType, states::GroupClose, states::Suffix, states::ArrayStart,
+    states::ArrayClose, states::ListKind, states::ListTop, states::ParameterFirst, states::ParameterAfterComma, states::ParameterName, states::ParameterIs,
+    states::ParameterNext, states::ParameterSeparator, states::ListEnd, states::Block, states::Item, states::ItemParen, states::ItemPrefixed, states::ItemName,
+    states::ItemIs, states::ItemConstant, states::ItemStray, states::StatementEnd, states::Stray, states::Operand, states::Prefixed, states::ParenClose,
+    states::Name, states::Constant, states::Postfix, states::SubscriptClose, states::ArgumentFirst, states::ArgumentNext, states::Member, states::Question,
+    states::Colon, states::Conditional, states::Binary, states::Joined, states::String, states::StringClose, states::StringBad, states::StringNext,
+    states::Character, states::CharacterClose, states::CharacterBad>();
 
 }  // namespace parsetree::plugins::c99

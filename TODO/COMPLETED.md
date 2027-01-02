@@ -401,3 +401,36 @@ a semicolon or the end of input ends with `unclosed`; a missing equals sign is
 - Gates, on the laptop, Clang: `./build/parsetree_tests` 148 of 148;
   `tools/ci.sh check` (40 files, 39 formatted); `tools/ci.sh package`.
 - The hosted CI passed on 55c8f24, all nine jobs.
+
+## C99 step 2: struct, union and enum specifiers (2027-01-02)
+
+6.7.2.1 to 6.7.2.3: a `struct_specifier` holds its `struct_keyword` (`struct`
+or `union`), its tag and its `members`, a node of member declarations, each a
+`declaration`; a `bit_field` is the declarator if any, the `colon` and a
+conditional-expression. An `enum_specifier` holds its `enum_keyword`, its tag
+and its `enumerators`, with `comma` leaves between and after the last; a
+constant given a value is an `enumerator`. The specifiers stand wherever a type
+specifier does: at file scope, in a block, among specifiers, in a parameter and
+after the bracket that may open a parameter list.
+
+Name spaces (6.2.3) with no engine change: a member's names get tag 0, and a
+`Compare` on the tag before each of the three states that declare picks a twin
+without `declare`; enumeration constants are declared with tag 2 and so hide a
+typedef name; tags are neither declared nor looked up. Errors: an empty member
+or enumerator list is an `error` node round it; a specifier with neither tag
+nor body has a `missing_name` leaf; strays join as in declarations. Stated
+deviation: a member declaration may hold any specifier, and under typedef its
+names are declared.
+
+Built as designed in the plan, except one state added: `MembersFirst`, since
+A.2.2 asks for at least one member declaration, as it asks for one enumerator.
+30 states and 8 kinds (112 states, 66 kinds); no engine change.
+
+- Tests: 6 added (`StructsAndUnions`, `TagSpecifiersAreTypeSpecifiers`,
+  `BitFields`, `Enumerations`, `NameSpacesOfMembersAndTags`,
+  `TagSpecifierErrors`), from 6.7.2.1 to 6.7.2.3, 6.7.2.1 EXAMPLE p17, 6.7.2.2
+  EXAMPLE p5 and 6.7.2.3 EXAMPLES 1 and 2, expected trees written before the
+  first run. On that run two failed, each on a closing bracket too many in the
+  expected string; the trees were as designed, and the strings were fixed.
+- Gates, on the laptop, Clang: `./build/parsetree_tests` 154 of 154;
+  `tools/ci.sh check` (40 files, 39 formatted); `tools/ci.sh package`.

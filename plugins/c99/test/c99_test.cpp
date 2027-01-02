@@ -24,11 +24,12 @@ namespace {
 using namespace parsetree;
 namespace c99 = parsetree::plugins::c99;
 
-constexpr std::array<const char*, 58> names = {
-    "id",    "num",    "pre",   "post",   "op",    "acc",    "q",      "paren",    "sub",     "args",  "unary",   "postfix", "index", "call",   "member",
-    "bin",   "cond",   "stmt",  "err",    "miss",  "mname",  "mcolon", "unclosed", "stray",   "trunc", "partial", "colon",   "null",  "string", "char",
-    "quote", "chars",  "inval", "unterm", "decl",  "fndef",  "block",  "storage",  "typedef", "type",  "qual",    "fnspec",  "tname", "ptr",    "star",
-    "array", "bounds", "func",  "params", "param", "lparen", "group",  "ellipsis", "comma",   "eq",    "init",    "ilist",   "desig"};
+constexpr std::array<const char*, 66> names = {"id",       "num",   "pre",    "post",    "op",      "acc",     "q",      "paren", "sub",      "args",  "unary",
+                                               "postfix",  "index", "call",   "member",  "bin",     "cond",    "stmt",   "err",   "miss",     "mname", "mcolon",
+                                               "unclosed", "stray", "trunc",  "partial", "colon",   "null",    "string", "char",  "quote",    "chars", "inval",
+                                               "unterm",   "decl",  "fndef",  "block",   "storage", "typedef", "type",   "qual",  "fnspec",   "tname", "ptr",
+                                               "star",     "array", "bounds", "func",    "params",  "param",   "lparen", "group", "ellipsis", "comma", "eq",
+                                               "init",     "ilist", "desig",  "struct",  "skw",     "members", "bitf",   "enum",  "ekw",      "enums", "enumr"};
 
 void render(const Tree& tree, std::uint32_t n, std::string& out) {
   const Node& node = tree[n];
@@ -528,6 +529,113 @@ TEST(C99, DeclarationErrors) {
   EXPECT_EQ(whole("int x }"), "(decl type'int' id'x' unclosed'') stray'}'");
   EXPECT_EQ(parse("int x"), "(decl type'int' id'x' unclosed'')");
   EXPECT_EQ(whole("void f(void) { a;"), "(fndef type'void' (func id'f' (params lparen'(' (param type'void'))) (block (stmt id'a') unclosed''))");
+}
+
+// 6.7.2.1: a struct or union specifier is its keyword, a tag, and members in braces, the tag or the
+// members absent; a member declaration is a declaration (EXAMPLE p17, and 6.7.2.3 EXAMPLE 1).
+TEST(C99, StructsAndUnions) {
+  EXPECT_EQ(whole("struct s { int a; char *b; } x;"),
+            "(decl (struct skw'struct' id's' (members (decl type'int' id'a') (decl type'char' (ptr star'*' id'b')))) id'x')");
+  EXPECT_EQ(whole("union u { int i; float f; };"), "(decl (struct skw'union' id'u' (members (decl type'int' id'i') (decl type'float' id'f'))))");
+  EXPECT_EQ(whole("struct s x;"), "(decl (struct skw'struct' id's') id'x')");
+  EXPECT_EQ(whole("struct s;"), "(decl (struct skw'struct' id's'))");
+  EXPECT_EQ(whole("struct { int a, b; } p;"), "(decl (struct skw'struct' (members (decl type'int' id'a' comma',' id'b'))) id'p')");
+  EXPECT_EQ(whole("struct { int *p, a[3], (*f)(int); } x;"),
+            "(decl (struct skw'struct' (members (decl type'int' (ptr star'*' id'p') comma',' (array id'a' (bounds num'3')) comma',' "
+            "(func (group lparen'(' (ptr star'*' id'f')) (params lparen'(' (param type'int')))))) id'x')");
+  EXPECT_EQ(whole("struct o { struct i { int a; } in; union { int b; } u; } v;"),
+            "(decl (struct skw'struct' id'o' (members (decl (struct skw'struct' id'i' (members (decl type'int' id'a'))) id'in') "
+            "(decl (struct skw'union' (members (decl type'int' id'b'))) id'u'))) id'v')");
+  EXPECT_EQ(whole("static const struct s *p;"), "(decl storage'static' qual'const' (struct skw'struct' id's') (ptr star'*' id'p'))");
+  EXPECT_EQ(whole("struct s { int n; double d[]; };"),
+            "(decl (struct skw'struct' id's' (members (decl type'int' id'n') (decl type'double' (array id'd' (bounds))))))");
+  EXPECT_EQ(whole("struct tnode { int count; struct tnode *left, *right; }; struct tnode s, *sp;"),
+            "(decl (struct skw'struct' id'tnode' (members (decl type'int' id'count') (decl (struct skw'struct' id'tnode') (ptr star'*' id'left') "
+            "comma',' (ptr star'*' id'right'))))) (decl (struct skw'struct' id'tnode') id's' comma',' (ptr star'*' id'sp'))");
+}
+
+// 6.7.2: a struct, union or enum specifier stands wherever a type specifier does.
+TEST(C99, TagSpecifiersAreTypeSpecifiers) {
+  EXPECT_EQ(whole("void f(struct s *p, union u b);"),
+            "(decl type'void' (func id'f' (params lparen'(' (param (struct skw'struct' id's') (ptr star'*' id'p')) (param (struct skw'union' id'u') id'b'))))");
+  EXPECT_EQ(whole("void f(int (struct s *));"),
+            "(decl type'void' (func id'f' (params lparen'(' (param type'int' (func (params lparen'(' (param (struct skw'struct' id's') (ptr star'*'))))))))");
+  EXPECT_EQ(whole("struct s f(enum e x) { }"),
+            "(fndef (struct skw'struct' id's') (func id'f' (params lparen'(' (param (enum ekw'enum' id'e') id'x'))) (block))");
+  EXPECT_EQ(parse("struct s { int a; } x; x.a = 1;"),
+            "(decl (struct skw'struct' id's' (members (decl type'int' id'a'))) id'x') (stmt (bin (member id'x' acc'.' id'a') op'=' num'1'))");
+  EXPECT_EQ(whole("typedef struct { int a; } S; S s;"),
+            "(decl typedef'typedef' (struct skw'struct' (members (decl type'int' id'a'))) id'S') (decl (tname id'S') id's')");
+  EXPECT_EQ(whole("unsigned x; union u y; enum e z;"),
+            "(decl type'unsigned' id'x') (decl (struct skw'union' id'u') id'y') (decl (enum ekw'enum' id'e') id'z')");
+  EXPECT_EQ(parse("structure; enumerate; unions;"), "(stmt id'structure') (stmt id'enumerate') (stmt id'unions')");
+}
+
+// 6.7.2.1: a bit-field is a declarator, which may be absent, a colon and a constant-expression.
+TEST(C99, BitFields) {
+  EXPECT_EQ(whole("struct { unsigned a : 3, : 0, b : 1; int : 4; } f;"),
+            "(decl (struct skw'struct' (members (decl type'unsigned' (bitf id'a' colon':' num'3') comma',' (bitf colon':' num'0') comma',' "
+            "(bitf id'b' colon':' num'1')) (decl type'int' (bitf colon':' num'4')))) id'f')");
+  EXPECT_EQ(whole("struct { int a : N + 1; } x;"),
+            "(decl (struct skw'struct' (members (decl type'int' (bitf id'a' colon':' (bin id'N' op'+' num'1'))))) id'x')");
+  EXPECT_EQ(whole("struct { int a : b ? 1 : 2; } x;"),
+            "(decl (struct skw'struct' (members (decl type'int' (bitf id'a' colon':' (cond id'b' q'?' num'1' colon':' num'2'))))) id'x')");
+  EXPECT_EQ(whole("struct { int *p : 1; } x;"), "(decl (struct skw'struct' (members (decl type'int' (bitf (ptr star'*' id'p') colon':' num'1')))) id'x')");
+}
+
+// 6.7.2.2: an enum specifier is its keyword, a tag, and enumerators in braces, with commas between and
+// one allowed after the last; an enumerator may be given a value (EXAMPLE p5).
+TEST(C99, Enumerations) {
+  EXPECT_EQ(whole("enum color { red, green, blue } c;"), "(decl (enum ekw'enum' id'color' (enums id'red' comma',' id'green' comma',' id'blue')) id'c')");
+  EXPECT_EQ(whole("enum e { a = 1, b, c = a + 2, };"),
+            "(decl (enum ekw'enum' id'e' (enums (enumr id'a' eq'=' num'1') comma',' id'b' comma',' (enumr id'c' eq'=' (bin id'a' op'+' num'2')) comma',')))");
+  EXPECT_EQ(whole("enum e x;"), "(decl (enum ekw'enum' id'e') id'x')");
+  EXPECT_EQ(whole("enum { A } x;"), "(decl (enum ekw'enum' (enums id'A')) id'x')");
+  EXPECT_EQ(whole("enum { A = 1, B = A ? 2 : 3 };"),
+            "(decl (enum ekw'enum' (enums (enumr id'A' eq'=' num'1') comma',' (enumr id'B' eq'=' (cond id'A' q'?' num'2' colon':' num'3')))))");
+  EXPECT_EQ(parse("enum hue { chartreuse, burgundy, claret=20, winedark }; enum hue col, *cp; col = claret; cp = &col;"),
+            "(decl (enum ekw'enum' id'hue' (enums id'chartreuse' comma',' id'burgundy' comma',' (enumr id'claret' eq'=' num'20') comma',' id'winedark'))) "
+            "(decl (enum ekw'enum' id'hue') id'col' comma',' (ptr star'*' id'cp')) (stmt (bin id'col' op'=' id'claret')) (stmt (bin id'cp' op'=' (unary pre'&' "
+            "id'col')))");
+}
+
+// 6.2.3: members and tags have name spaces of their own, so a member or a tag named as a typedef name
+// leaves it a typedef name; an enumeration constant is an ordinary identifier, and hides one (6.2.1p4).
+TEST(C99, NameSpacesOfMembersAndTags) {
+  EXPECT_EQ(whole("typedef int T; struct s { int T; } x; T y;"),
+            "(decl typedef'typedef' type'int' id'T') (decl (struct skw'struct' id's' (members (decl type'int' id'T'))) id'x') (decl (tname id'T') id'y')");
+  EXPECT_EQ(whole("typedef int T; struct { int *T, (T), (*U)(T); } x; T y;"),
+            "(decl typedef'typedef' type'int' id'T') (decl (struct skw'struct' (members (decl type'int' (ptr star'*' id'T') comma',' (group lparen'(' id'T') "
+            "comma',' (func (group lparen'(' (ptr star'*' id'U')) (params lparen'(' (param (tname id'T'))))))) id'x') (decl (tname id'T') id'y')");
+  EXPECT_EQ(
+      whole("typedef int T; struct { T T; T : 2; } x; T y;"),
+      "(decl typedef'typedef' type'int' id'T') (decl (struct skw'struct' (members (decl (tname id'T') id'T') (decl (tname id'T') (bitf colon':' num'2')))) "
+      "id'x') (decl (tname id'T') id'y')");
+  EXPECT_EQ(whole("typedef int T; struct T { T a; } t; enum T { B } u; T y;"),
+            "(decl typedef'typedef' type'int' id'T') (decl (struct skw'struct' id'T' (members (decl (tname id'T') id'a'))) id't') "
+            "(decl (enum ekw'enum' id'T' (enums id'B')) id'u') (decl (tname id'T') id'y')");
+  EXPECT_EQ(parse("typedef int T; { enum { T }; T * x; } T y;"),
+            "(decl typedef'typedef' type'int' id'T') (block (decl (enum ekw'enum' (enums id'T'))) (stmt (bin id'T' op'*' id'x'))) (decl (tname id'T') id'y')");
+  EXPECT_EQ(whole("typedef struct tnode TNODE; struct tnode { int count; TNODE *left, *right; }; TNODE s, *sp;"),
+            "(decl typedef'typedef' (struct skw'struct' id'tnode') id'TNODE') (decl (struct skw'struct' id'tnode' (members (decl type'int' id'count') "
+            "(decl (tname id'TNODE') (ptr star'*' id'left') comma',' (ptr star'*' id'right'))))) (decl (tname id'TNODE') id's' comma',' (ptr star'*' id'sp'))");
+}
+
+// What 6.7.2.1 and 6.7.2.2 do not allow, in error nodes and leaves, and the declaration goes on.
+TEST(C99, TagSpecifierErrors) {
+  EXPECT_EQ(whole("struct { } x;"), "(decl (struct skw'struct' (err (members))) id'x')");
+  EXPECT_EQ(whole("struct;"), "(decl (struct skw'struct' mname''))");
+  EXPECT_EQ(whole("struct { int a } x;"), "(decl (struct skw'struct' (members (decl type'int' id'a' unclosed''))) id'x')");
+  EXPECT_EQ(whole("struct { int a; 3; } x;"), "(decl (struct skw'struct' (members (decl type'int' id'a') stray'3;')) id'x')");
+  EXPECT_EQ(whole("struct { x; } y;"), "(decl (struct skw'struct' (members (err (decl id'x')))) id'y')");
+  EXPECT_EQ(whole("struct { int a : ; } x;"), "(decl (struct skw'struct' (members (decl type'int' (bitf id'a' colon':' miss'')))) id'x')");
+  EXPECT_EQ(whole("struct { int a;"), "(decl (struct skw'struct' (members (decl type'int' id'a') unclosed'')) trunc'' unclosed'')");
+  EXPECT_EQ(whole("enum e {} x;"), "(decl (enum ekw'enum' id'e' (err (enums))) id'x')");
+  EXPECT_EQ(whole("enum;"), "(decl (enum ekw'enum' mname''))");
+  EXPECT_EQ(whole("enum { a b } x;"), "(decl (enum ekw'enum' (enums (err id'a' stray'b'))) id'x')");
+  EXPECT_EQ(whole("enum { , } x;"), "(decl (enum ekw'enum' (enums mname'' comma',')) id'x')");
+  EXPECT_EQ(whole("enum { a = } x;"), "(decl (enum ekw'enum' (enums (enumr id'a' eq'=' miss''))) id'x')");
+  EXPECT_EQ(whole("enum { a;"), "(decl (enum ekw'enum' (enums id'a' unclosed'')))");
 }
 
 }  // namespace
