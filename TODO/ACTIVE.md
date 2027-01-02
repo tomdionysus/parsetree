@@ -20,9 +20,40 @@ replaying it (section 7):
    global one; the engine and the writer save the frame before a call's
    actions and restore it on `ret`, in the workspace's frame store.
 2. Done: `compare` (decision 49), `compare(r, with, less/equal/greater)`.
-3. `wrap(kind, count)` in the events, the tree builder, the tree and the
-   writer (section 6), then `infix`: an operator table with precedence and
-   associativity against the frame's minimum; `taken`, `no_match` (section 5).
+3. **Next, not started in code:** `wrap(kind, count)` in the events, the tree
+   builder, the tree and the writer (section 6), then `infix`: an operator
+   table with precedence and associativity against the frame's minimum;
+   `taken`, `no_match` (section 5). The design worked out, to record as
+   decision 50 when built:
+   - `wrap(K::k, n)` is an action, n at least 1 (else a configuration
+     error). At run time it takes min(n, the open node's children). A sink
+     needs `wrap(kind, count)` only if its grammar wraps: the engine
+     static_asserts it in the wrap branch of `act`.
+   - The tree builder needs no stack and costs nothing to grammars that do
+     not wrap. Every subtree's records stay one contiguous range of the array
+     during the parse: an opened node or a leaf starts its range, a wrapped
+     node ends it. The sibling before child x of the open node o: start from
+     x's range start (follow first_child while the node is flagged
+     `flag_wrapped`), step one index back, and climb parents until the parent
+     is o. A wrap walks back count children so, builds the node
+     {kind, flag_wrapped, offset of the first, up to the end of the last,
+     parent o}, relinks (the sibling before the first, or o.first_child),
+     sets the children's parent, and makes it o's last child (o.length).
+     The array is then no longer in preorder: consumers follow the links.
+     Document that in the guides.
+   - The writer treats a node of a wrapped kind as transparent: Events
+     descends into it with no event, and where its children end it gives a
+     `wrap` event, which a wrap action fits when the kind matches and the node
+     has exactly count children, or fewer and it is its parent's first child.
+   - A compile-time check, `kind_opened_and_wrapped(`: a kind that is wrapped
+     is never opened nor made a leaf. A new compile-fail case for it.
+     `event_of` and `is_tree_action` learn wrap, so the reversibility check
+     sees it as an event; the balance check ignores it.
+   - Then `infix` (refinement (e) of the handoff): the taken transition is
+     like `leaf(op) >> precedence(frame(min)) >> call<Operand, After>`, where
+     `precedence(r)` stores the matched operator's right-hand minimum; the
+     writer looks the operator up from the leaf's text and checks it against
+     the minimum.
 4. Symbol tables: `declare(table, tag)`, `scope_push`, `scope_pop`, and
    `lookup` (one outcome per tag, then `not_found`). The table is a ternary
    search tree in the workspace with scopes (section 4), bounded by the
