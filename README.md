@@ -19,7 +19,8 @@ back out.
 ## Status
 
 Early, and not released. The engine, the tree, the writer and the JSON plugin are
-built and tested; the other plugins are not. The first release is to carry seven
+built and tested. Of the C99 plugin, only expressions are built; the other plugins
+are not started. The first release is to carry seven
 plugins: JSON, INI, CSV, bencode, C99, JavaScript (ECMAScript 2022) and YAML 1.2.
 
 Planned after those, and neither designed nor built: C beyond C99, C++, JSX,
