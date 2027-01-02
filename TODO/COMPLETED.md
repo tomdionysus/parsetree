@@ -257,3 +257,15 @@ only the register says which separator to write. A new compile-fail case,
 `no_progress_compare.cpp`, a compare loop that consumes nothing.
 Gates: 70/70 tests; the compile-time checks reject each of 9 faults; format
 check; package check.
+
+## The Argus languages on the roadmap (2027-01-02)
+
+The maintainer: "Talk to Argus and get a list of all languages and formats it
+handles. Put them all in the roadmap where they don't exist." The Argus session
+gave the list: parsed now, C, C++, JavaScript with JSX, TypeScript, TSX, Markdown
+(headings) and CMake; known and text only, with plugins planned, Rust, Python,
+Shell, YAML and JSON. Added where absent, as planned and not built, after the
+seven: the design's section 12 ("After the seven") and section 13 step 5, the
+plan's "Next" and "Ordered work", and the README. The README's status line, which
+still said nothing parsed, was corrected. No code changed, so no gate but
+`tools/ci.sh check`.

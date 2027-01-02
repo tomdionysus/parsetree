@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 52.
+2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 53.
 
 Done and pushed, with gates in `TODO/COMPLETED.md`: the engine, tree, writer,
 grammar builder, the compile-time checks (decisions 36 to 39, 46), the pattern
@@ -27,7 +27,13 @@ replaying it (section 7):
 5. Not needed for C99: `retag` changes kinds and not depth, and the C
    ambiguities differ in depth. One seek question is open, below.
 6. **Next: the C99 hard slice itself**: preprocessed source, strict C99
-   (decision 21), tests from the standard's Annex A grammar. No code yet.
+   (decision 21), tests from the standard's Annex A grammar. A first
+   increment of `plugins/include/parsetree/plugins/c99.h` is written and not
+   committed: expressions (Annex A.2.1) as expression statements, without
+   casts, `sizeof` of a type name, string literals and compound literals. It
+   has never been compiled and has no tests; nothing about it is known to
+   work. Next: compile it, write its tests from A.2.1 (where they go waits on
+   decision 53's reading), then declarations.
    Findings so far (worked out, not yet built, so not decisions):
    - The writer needs a name in the tree before a lookup decides, so a name's
      leaf is emitted before the kind of the node around it is known. Nodes are
@@ -65,13 +71,21 @@ replaying it (section 7):
      declarator always and state the deviation (the construct is rare). Not
      decided; build the rest first, then decide or ask.
 
-**Also in hand, from the maintainer (2027-01-02):** "Talk to Argus and get a
-list of all languages and formats it handles. Put them all in the roadmap where
-they don't exist." Asked the Argus session by message; its answer is awaited.
-Its find tool names c, cpp, javascript, typescript, tsx, rust, python, shell,
-markdown, cmake and yaml. When the list comes: add each one the roadmap lacks
-(the design's section 12 and 13, this file's "Next", the README if it lists
-formats), as planned and not built, after the present seven.
+**Done, from the maintainer (2027-01-02):** the languages and formats Argus
+handles are on the roadmap: the design's section 12 ("After the seven") and
+section 13 step 5, "Next" and "Ordered work" here, and the README. Added as
+planned and not built: C beyond C99, C++, JSX, TypeScript, TSX, Markdown, CMake,
+Rust, Python and Shell. JSON, YAML, C99 and JavaScript were there already.
+Placing them after the seven, and the first release not waiting for them, is
+this session's choice, flagged to the maintainer.
+
+**Open with the maintainer (2027-01-02), a discussion and not a decision:**
+whether parsers depend on parsers (multi-level), or grammars are decomposed
+into shared, layered libraries. This session's view, given in reply: shared
+fragments at compile time for families (C and C++; JavaScript, TypeScript and
+TSX), one flat machine per language so the checks see all of it; nesting at run
+time only for one language inside another (fenced code in Markdown), wired by
+the caller and never by one plugin naming another. Design section 15 lists it.
 
 Next, in order:
 1. The other plugins (decision 44): JavaScript, then YAML. Speed work waits.
@@ -79,17 +93,22 @@ Next, in order:
 3. Later, towards decision 42: the writer on the cluster, five runs a side; its
    cache into the workspace; then design section 10 (dispatch, trie layout,
    scanning), each general (decision 43) and kept only if measured to help.
+4. After the seven: the languages Argus reads that the seven do not cover (the
+   design, section 12, "After the seven"): C beyond C99, C++, JSX, TypeScript,
+   TSX, Markdown, CMake, Rust, Python, Shell. Planned, not designed; their
+   order is not set, and how grammars share and nest is open (above).
 
 Known gap: the writer writes a `take` leaf's text without checking its length
 against the count (design section 7 says it writes the count from the text).
 Nothing needs it until tree editing (decision 45), where it belongs.
 
-The maintainer waits on the Argus list going into the roadmap (above). Symbol
-tables are pushed (0dd0706) and the hosted CI passed on it, all nine jobs. The
-maintainer has yet to read the design, which decisions 51 and 52 have since
-changed (`lookup` is an action, not a state; the run-time table is a hash), and
-has set the speed target (decision 42). Argus
-0.2.0-rc.2 is connected and verified; a retest report was sent to its session.
+Who waits on what. The maintainer waits on this session's reply to the
+discussion above, and is asked what "the root" means in decision 53. This
+session waits on that reading before moving any test. The maintainer has yet to
+read the design, which decisions 51 and 52 have since changed (`lookup` is an
+action, not a state; the run-time table is a hash), and has set the speed target
+(decision 42). Symbol tables are pushed (0dd0706) and the hosted CI passed on
+it, all nine jobs. Argus 0.2.0-rc.3 is connected; its session owes nothing.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
 and 7. Still here, as JSON detail:
@@ -380,6 +399,15 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     of the input, so it needs no node per byte, one limit bounds it, and
     leaving a scope is one unlink per declaration. The maintainer's ternary
     search tree (decision 3) is for the keys known at compile time, and stays.
+53. No language-specific code in the root (the maintainer, 2027-01-02: "No
+    language specific code can be in the root."). The reading is not yet
+    confirmed. This session reads "the root" as the core library's tree,
+    `parsetree/`: the headers there name no language today (checked by a search
+    for the format names), but `parsetree/test/` holds `json_test.cpp`,
+    `conformance_test.cpp` (JSONTestSuite), `bench_test.cpp` (it measures the
+    JSON grammar) and `data/` for every format, and the design's layout puts a
+    fuzz target per format in `parsetree/fuzz/`. On that reading those move
+    beside the plugins. Nothing is moved until the maintainer confirms.
 
 The header block, on every source file:
 
@@ -413,6 +441,8 @@ The header block, on every source file:
 5. The demos: `parsetree-dump`, `parsetree-roundtrip`, `parsetree-edit`,
    `parsetree-bench`.
 6. `docs/`: how it works, how to write a plugin, what was measured. Release 0.1.0.
+7. After the seven: the languages Argus reads that the seven do not cover (the
+   design, section 12). Planned, not designed.
 
 Heavy builds and test runs go on the build cluster, claimed on the board.
 

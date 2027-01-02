@@ -18,9 +18,12 @@ back out.
 
 ## Status
 
-Early. The repository holds the build, the tests' frame and the design; nothing
-parses yet. The first release is to carry the engine, the tree, the writer and seven
+Early, and not released. The engine, the tree, the writer and the JSON plugin are
+built and tested; the other plugins are not. The first release is to carry seven
 plugins: JSON, INI, CSV, bencode, C99, JavaScript (ECMAScript 2022) and YAML 1.2.
+
+Planned after those, and neither designed nor built: C beyond C99, C++, JSX,
+TypeScript, TSX, Markdown, CMake, Rust, Python and Shell.
 
 The design is [TODO/2027-01-01-design.md](TODO/2027-01-01-design.md), and the plan
 is [TODO/ACTIVE.md](TODO/ACTIVE.md).
