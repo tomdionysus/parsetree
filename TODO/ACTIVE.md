@@ -85,7 +85,7 @@ against the count (design section 7 says it writes the count from the text).
 Nothing needs it until tree editing (decision 45), where it belongs.
 
 The maintainer waits on the Argus list going into the roadmap (above). Symbol
-tables are pushed (0dd0706); its hosted CI run is not yet checked. The
+tables are pushed (0dd0706) and the hosted CI passed on it, all nine jobs. The
 maintainer has yet to read the design, which decisions 51 and 52 have since
 changed (`lookup` is an action, not a state; the run-time table is a hash), and
 has set the speed target (decision 42). Argus
