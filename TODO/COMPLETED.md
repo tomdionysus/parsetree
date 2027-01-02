@@ -434,3 +434,4 @@ A.2.2 asks for at least one member declaration, as it asks for one enumerator.
   expected string; the trees were as designed, and the strings were fixed.
 - Gates, on the laptop, Clang: `./build/parsetree_tests` 154 of 154;
   `tools/ci.sh check` (40 files, 39 formatted); `tools/ci.sh package`.
+- The hosted CI passed on b5c2613, all nine jobs.
