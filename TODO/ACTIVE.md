@@ -59,44 +59,93 @@ replaying it (section 7):
    - The register-counted `wrap` (decision 55) has three uses: the `(` of a
      declarator, a declaration whose first token is a typedef name, and
      perhaps a flat string without the quote leaf (not planned; the string's
-     shape is pushed and tested). The findings below that speak of a node
-     opened before the first token of each block item are superseded by it.
-   Findings so far (worked out, not yet built, so not decisions):
-   - The writer needs a name in the tree before a lookup decides, so a name's
-     leaf is emitted before the kind of the node around it is known. Nodes are
-     therefore named after the fact, with `wrap`.
-   - `wrap(kind, 0xFFFFFFFF)` wraps all the open node's children (the writer's
-     `holds` accepts it). A kind is always opened or always wrapped (the check
-     `kind_opened_and_wrapped`). So each ambiguous position starts a node of
-     its own, opened before the first token: `block_item`,
-     `external_declaration`, a parenthesised expression, `parameter`. Inside
-     it, `declaration_specifiers`, `declaration`, `function_definition` and
-     `type_name` are wraps of all; `typedef_name` is a wrap of 1 round the
-     identifier.
-   - Expressions: an operand Match (prefix operators, `(`, `sizeof`), a
-     pattern for an identifier, a postfix loop, an Infix of the one operator
-     `?`, then the Infix of the binary operators (assignment right, comma
-     lowest). A unary or cast operand is called with `frame(0)` above every
-     operator; a frame register says "under sizeof" (no cast operand follows a
-     parenthesised type there). Where the first identifier is already read
-     (a block item, after `(`), the expression is entered at the postfix loop
-     by a call that sets the frame.
-   - Declarations: table 0, tag 1 a typedef name, tag 2 an ordinary name (it
-     hides an outer typedef); a frame register "a type specifier was seen"
-     makes a later identifier the declarator. The name is declared at its
-     identifier, earlier than 6.2.1p7 says (after its declarator): a deviation
-     to state. A function definition's parameters: leave their scope open when
-     `{` follows the `)`.
-   - **Open question.** `(` at the start of a direct declarator in a parameter
-     or a type name, then an identifier: a typedef name makes it a parameter
-     list (6.7.5.3p11), any other name a parenthesised declarator. The two
-     differ in depth by three nodes, and `wrap` with constant counts builds it
-     only with nested oddities. Choices: a `wrap` whose count is a register,
-     with an `add` action (small, general, and makes the engine able to build
-     any node bottom-up); `mark`/`rewind` (designed, but the writer cannot
-     replay a lookup of text that was rewound); or take it as a parenthesised
-     declarator always and state the deviation (the construct is rare). Not
-     decided; build the rest first, then decide or ask.
+     shape is pushed and tested).
+   **The design for declarations** (worked out 2027-01-02, nothing built, so
+   not decisions; it replaces every earlier finding on them). Read
+   `grammar.h` `Ahead` (line 998) and `step` (line 1051) first: what the
+   check can deduce about the bytes ahead was not yet read, and it decides
+   whether a `no_match` path that cannot in fact reach a key's arm is still
+   counted against it. `ActionKind::declare_from` exists: see what it is.
+   - Rules met, all from the engine as it is:
+     - Every register action on a `call` arm sets the callee's frame. The
+       caller's count is raised in the resume state, a `Take` of 0 (as
+       `Prefixed` and `Joined` are).
+     - Two arms of one state with the same leaf kind are refused, so
+       `typedef` has a leaf kind of its own (its arm sets the declare tag).
+     - A token the writer cannot recover in one event is a leaf: the `(` of
+       a declarator (`open_paren`), the `,` between declarators and in an
+       initialiser list (a trailing one is legal there), the `=` of an
+       initialiser and a designation (`equals`).
+     - Where a wrap would be the first event of two arms (`,` and `)` after
+       a parameter), wrap in a `Take` of 0 before the delimiter is read.
+     - `declare` reads the state's text, so it can only stand in the state
+       that read the name, before any `Compare`. It is needed only where a
+       name is a declarator's whatever the table says (a type specifier was
+       seen; after a `*`; in a bracket of a declaration; after a comma). Where
+       a lookup ran and the name is not a typedef name, declaring it an
+       ordinary name changes nothing, so nothing is declared.
+   - Registers. Frame: 0 minimum precedence; 1 under `sizeof` (with casts);
+     2 N, a pointer's children; 3 C, 1 with no core yet and 2 with one, the
+     count of a suffix's wrap; 4 K, the children of a declaration or of a
+     parameter; 5 P, the children of `parameters`; 6 TS, a type specifier was
+     seen; 7 D, the declare tag (1 under `typedef`, else 2); 8 A, 0 a name
+     is required, 1 none allowed (type names), 2 either (parameters); 9 LP,
+     this list pops its scope at `)`; 10 TOP, set 1 by the translation unit
+     on the call, 0 on a body's call and at every list. Global: 0 the lookup;
+     1 F, the declarator so far is a bare name (set at a name, cleared at a
+     pointer's wrap and every suffix); 2 DEFER, a parameter scope is open.
+   - Shapes (all wraps unless said): `declaration` (counted K) holds the
+     specifier leaves (`storage_class`, `typedef_keyword`, `type_specifier`,
+     `type_qualifier`, `function_specifier`, or `typedef_name` round an
+     identifier), then declarators with `comma` leaves between, no
+     `specifiers` node (the name is a leaf before it is known for a
+     specifier, and a wrap takes only the last children). Declarators nest as
+     expressions do: `pointer` (counted N: `star`, qualifiers, inner),
+     `array_declarator` and `function_declarator` (counted C: core, then an
+     opened `bounds` or a `parameters`), `group` (2: `open_paren`, inner),
+     `parameters` (counted P: `open_paren`, each `parameter` counted K, or
+     identifiers, `ellipsis`), `init_declarator` (3: declarator, `equals`,
+     initialiser), opened `initializer_list` with `comma` leaves and
+     `designation` (counted: opened `subscript`s, `accessor` and name pairs,
+     `equals`), `function_definition` (counted K plus the opened
+     `compound_statement`). No empty leaf for an absent abstract declarator.
+   - The machine. A declaration is a call from the translation unit or a
+     block item, whose arm emits the first leaf and sets K, TS, D; it returns
+     at `;` or after a body. A declarator is always a call made after its
+     first token is read (`*` to `PointerTail`, `(` to `GroupStart`, `[` to
+     the array states, a name to `Suffix`), so it always leaves one node and
+     the caller counts 1 in a `Take` of 0. `GroupStart` decides bracket or
+     parameter list (6.7.5.3p11): `)`, a specifier keyword, or with A not 0 a
+     typedef name, is a list; with A 0 a name is the declarator's whatever
+     it is. A block item that begins with an identifier: leaf, lookup,
+     `Compare`; a typedef name starts a declaration, any other name enters
+     the expression at `Postfix` by `call<Postfix, StatementEnd>`.
+   - Scopes. A list pushes at `(` and pops at `)`, except the list of a
+     function being defined: F 1 and TOP 1 when its `(` is read. That one
+     stays open, DEFER is set, and after the declarator returns a `Compare`
+     on DEFER chooses a state where `{` keeps it for the body (whose `}`
+     pops) and `;`, `,`, `=` pop it. A body's `{` elsewhere pushes.
+   - Stated deviations to write in the header: a name is in scope from its
+     identifier, not from the end of its declarator (6.2.1p7); a name
+     declared with no type specifier (6.7.2p2) is not entered as a typedef
+     name; a keyword is taken as a name where only a name can stand
+     (6.4.1p2), a known laxness to close later with a keyword `Match` before
+     each name; a non-typedef identifier at file scope is an `error` node
+     (no implicit int); a body after any first declarator is taken.
+   - Undecided: `[*]` against `[*p]`. The star's leaf is emitted before the
+     `]` is seen, and it cannot be `prefix_operator` if `no_match` reaches
+     `Operand`'s arm with the same leaf. Choices: a leaf kind `star` there
+     (then `[*p]` is `unary(star p)`, unlike `*p` elsewhere), or leave `[*]`
+     as `unary(pre miss)` and state it. Also undecided: struct members must
+     not be declared (a tag of 0, a `Compare` on D before the name, or name
+     states of their own).
+   - Steps, each a passing commit: (1) translation unit, specifier keywords
+     and typedef names, declarators, parameters, initialisers, function
+     definitions, compound statements of declarations and expression
+     statements, with the expression tests moved into a function body;
+     (2) struct, union and enum specifiers; (3) type names, casts,
+     `sizeof (type)`, compound literals; (4) statements; K&R declaration
+     lists after that.
 
 **Done, from the maintainer (2027-01-02):** the languages and formats Argus
 handles are on the roadmap: the design's section 12 ("After the seven") and
