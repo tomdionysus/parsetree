@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 51.
+2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 52.
 
 Done and pushed, with gates in `TODO/COMPLETED.md`: the engine, tree, writer,
 grammar builder, the compile-time checks (decisions 36 to 39, 46), the pattern
@@ -21,10 +21,36 @@ replaying it (section 7):
    actions and restore it on `ret`, in the workspace's frame store.
 2. Done: `compare` (decision 49), `compare(r, with, less/equal/greater)`.
 3. Done: `wrap(kind, count)` (decision 50) and `infix` (decision 51).
-4. **Next, not started:** symbol tables: `declare(table, tag)`, `scope_push`, `scope_pop`, and
-   `lookup` (one outcome per tag, then `not_found`). The table is a ternary
-   search tree in the workspace with scopes (section 4), bounded by the
-   symbol-entry limit (section 9).
+4. **In progress: symbol tables (decision 52).** The design is written (the
+   design's section 4, "Symbol tables"); no code yet. To build, in order:
+   - `parsetree/include/parsetree/symbols.h`: `SymbolTable` with `reset(limit)`,
+     `declare(name, tag)` and `push()` (false when full), `pop()`,
+     `lookup(name)`. Entries {text pointer, tag, length, hash, next}; a scope is
+     a marker entry; buckets a power of two, grown by relinking the entries in
+     order; FNV-1a.
+   - limits.h: `Limit::symbols`, `Limits::symbols` (default 1048576, zero is
+     the caller's mistake), `Workspace::symbols(tables)` giving the tables
+     reset.
+   - grammar.h: `table(i)` (over 255 a configuration error);
+     `ActionKind::declare`, `declare_from` (tag from a register), `lookup`,
+     `scope_push`, `scope_pop`, with `declare(table, tag-or-reg)`,
+     `lookup(table, reg)`, `scope_push(table)`, `scope_pop(table)`; add_state
+     notes the registers and sets `reads_token` for declare and lookup; a
+     `detail::table_count(m)` from the actions.
+   - engine.h: `Ctx::tables`; the four actions in `act` (its last `else` is
+     `length` today: give each kind its own branch); a full table sets
+     `Limit::symbols` and stops.
+   - writer.h: the same actions replayed on the workspace's tables with the
+     token from `token_of`; a full table returns false.
+   - Tests from the design: a declared name looks up as its tag and an
+     undeclared one as 0; an inner declaration hides an outer one until its
+     scope is popped; a pop with no scope open does nothing; an empty text
+     declares nothing; a tag from a register; two tables apart; the limit
+     stops the parse with `Limit::symbols` and the position; a zero limit
+     throws; round trips where only the lookup decides the path; the table
+     reused across parses starts empty.
+   - Then the guides (actions table, limits), the IoC check still passing, the
+     gates, GCC on the cluster, COMPLETED, commit and push.
 5. `retag(map)` if the declarators need it; the seek actions only if a C
    construct is found that cannot be parsed without them.
 6. The C99 hard slice itself: preprocessed source, strict C99 (decision 21),
@@ -318,6 +344,22 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     operator's precedence before consuming it, which match then compare cannot
     do, and per-level match states cannot refuse a longer operator such as
     `<<=` at the `<<` level.
+52. Symbol tables are four actions and no state kind: `declare(table, tag)`
+    (the tag a constant or a register), `lookup(table, reg)`, `scope_push(table)`
+    and `scope_pop(table)`, each taking its state's text as the name. `lookup`
+    sets a register to the tag of the innermost declaration, or 0, and a
+    `compare` state decides on it. An empty text declares nothing and looks up
+    as 0; a pop with no scope open does nothing. The table is a hash of the
+    name chained through the declarations, not a ternary search tree, and its
+    declarations and open scopes together are bounded by one limit,
+    `Limits::symbols`. Why an action: the design's first form, a lookup state
+    reading "the last span", made a state depend on what an earlier state had
+    read, which a compare in between erases and the writer would have had to
+    track; as an action it uses the token the writer already replays for
+    `capture`, and the checks need nothing new. Why a hash: the names are spans
+    of the input, so it needs no node per byte, one limit bounds it, and
+    leaving a scope is one unlink per declaration. The maintainer's ternary
+    search tree (decision 3) is for the keys known at compile time, and stays.
 
 The header block, on every source file:
 
