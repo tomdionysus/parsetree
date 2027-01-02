@@ -609,6 +609,213 @@ TEST(Infix, TheWriterRefusesAnOperatorNotInTheTable) {
   EXPECT_FALSE(write<calc::grammar>(tree, ws, out));
 }
 
+// Symbol tables (the design, section 4). "!x" declares x with tag 1 and "#x" with tag 2, "?x" looks x
+// up, and "{" and "}" open and leave a scope. After a lookup comes an empty leaf that says what it found:
+// a for no declaration, b for tag 1, c for tag 2.
+namespace scoped {
+struct Top;
+struct One;
+struct Two;
+struct Use;
+struct Found;
+struct Top : Match {
+  static constexpr auto rule =
+      match(on("!") >> go<One>(), on("#") >> go<Two>(), on("?") >> go<Use>(), on("{") >> leaf(K::rest) >> scope_push(table(0)) >> go<Top>(),
+            on("}") >> leaf(K::stray) >> scope_pop(table(0)) >> go<Top>(), no_match >> leaf(K::missing) >> stop(), end >> stop());
+};
+struct One : Span {
+  static constexpr std::uint32_t min = 0;
+  static constexpr auto rule = span(range('a', 'z'), matched >> leaf(K::len) >> declare(table(0), 1) >> go<Top>(), no_match >> stop(), end >> stop());
+};
+struct Two : Span {
+  static constexpr std::uint32_t min = 0;
+  static constexpr auto rule = span(range('a', 'z'), matched >> leaf(K::cut) >> declare(table(0), 2) >> go<Top>(), no_match >> stop(), end >> stop());
+};
+struct Use : Span {
+  static constexpr std::uint32_t min = 0;
+  static constexpr auto rule = span(range('a', 'z'), matched >> leaf(K::word) >> lookup(table(0), reg(0)) >> go<Found>(), no_match >> stop(), end >> stop());
+};
+struct Found : Compare {
+  static constexpr auto rule = compare(reg(0), 1u, less >> leaf(K::a) >> go<Top>(), equal >> leaf(K::b) >> go<Top>(), greater >> leaf(K::c) >> go<Top>());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Top, One, Two, Use, Found>();
+}  // namespace scoped
+
+// Two tables, and a tag from a register: "=5" sets the tag, "!x" declares x with it in table 0, "^x"
+// declares x with 7 in table 1, "?x" looks x up in table 0 and "~x" in table 1. The empty leaf after a
+// lookup is a for a tag under 2, b for 2 and c for more.
+namespace tabled {
+struct Top;
+struct Tag;
+struct Zero;
+struct One;
+struct UseZero;
+struct UseOne;
+struct Found;
+struct Top : Match {
+  static constexpr auto rule = match(on("=") >> go<Tag>(), on("!") >> go<Zero>(), on("^") >> go<One>(), on("?") >> go<UseZero>(), on("~") >> go<UseOne>(),
+                                     no_match >> leaf(K::missing) >> stop(), end >> stop());
+};
+struct Tag : Span {
+  static constexpr std::uint32_t min = 0;
+  static constexpr auto rule = span(range('0', '9'), matched >> leaf(K::len) >> capture(reg(1)) >> go<Top>(), no_match >> stop(), end >> stop());
+};
+struct Zero : Span {
+  static constexpr std::uint32_t min = 0;
+  static constexpr auto rule = span(range('a', 'z'), matched >> leaf(K::cut) >> declare(table(0), reg(1)) >> go<Top>(), no_match >> stop(), end >> stop());
+};
+struct One : Span {
+  static constexpr std::uint32_t min = 0;
+  static constexpr auto rule = span(range('a', 'z'), matched >> leaf(K::rest) >> declare(table(1), 7) >> go<Top>(), no_match >> stop(), end >> stop());
+};
+struct UseZero : Span {
+  static constexpr std::uint32_t min = 0;
+  static constexpr auto rule = span(range('a', 'z'), matched >> leaf(K::word) >> lookup(table(0), reg(0)) >> go<Found>(), no_match >> stop(), end >> stop());
+};
+struct UseOne : Span {
+  static constexpr std::uint32_t min = 0;
+  static constexpr auto rule = span(range('a', 'z'), matched >> leaf(K::stray) >> lookup(table(1), reg(0)) >> go<Found>(), no_match >> stop(), end >> stop());
+};
+struct Found : Compare {
+  static constexpr auto rule = compare(reg(0), 2u, less >> leaf(K::a) >> go<Top>(), equal >> leaf(K::b) >> go<Top>(), greater >> leaf(K::c) >> go<Top>());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Top, Tag, Zero, One, UseZero, UseOne, Found>();
+}  // namespace tabled
+
+template <const auto& G>
+std::string shaped(std::string_view input) {
+  Workspace ws;
+  Tree tree;
+  EXPECT_TRUE(parse_tree<G>(input, ws, tree).completed());
+  return shape(tree, tree.root());
+}
+
+// The lowercase name numbered i, each different.
+std::string name_of(std::uint32_t i) {
+  std::string out;
+  do {
+    out += static_cast<char>('a' + i % 26);
+    i /= 26;
+  } while (i != 0);
+  return out + "q";
+}
+
+TEST(Symbols, ADeclaredNameLooksUpAsItsTagAndAnyOtherAsNone) {
+  EXPECT_EQ(shaped<scoped::grammar>("?x!x?x?y"), "root(word a len word b word a)");
+  EXPECT_EQ(shaped<scoped::grammar>("#x?x"), "root(cut word c)");
+  EXPECT_EQ(shaped<scoped::grammar>("!ab?a?abc?ab"), "root(len word a word a word b)");
+}
+
+TEST(Symbols, ADeclarationHidesAnEarlierOneOfTheName) {
+  EXPECT_EQ(shaped<scoped::grammar>("!x#x?x"), "root(len cut word c)");
+  EXPECT_EQ(shaped<scoped::grammar>("!x{#x?x}?x"), "root(len rest cut word c stray word b)");
+}
+
+TEST(Symbols, LeavingAScopeForgetsWhatWasDeclaredInIt) {
+  EXPECT_EQ(shaped<scoped::grammar>("{!x?x}?x"), "root(rest len word b stray word a)");
+  EXPECT_EQ(shaped<scoped::grammar>("!x{{#x}?x}?x"), "root(len rest rest cut stray word b stray word b)");
+}
+
+TEST(Symbols, LeavingWithNoScopeOpenDoesNothing) {
+  EXPECT_EQ(shaped<scoped::grammar>("!x}?x"), "root(len stray word b)");
+  EXPECT_EQ(shaped<scoped::grammar>("}{!x}}?x"), "root(stray rest len stray stray word a)");
+}
+
+TEST(Symbols, AnEmptyTextDeclaresNothingAndLooksUpAsNone) { EXPECT_EQ(shaped<scoped::grammar>("!?"), "root(len word a)"); }
+
+TEST(Symbols, ATagMayComeFromARegister) {
+  EXPECT_EQ(shaped<tabled::grammar>("=2!x?x"), "root(len cut word b)");
+  EXPECT_EQ(shaped<tabled::grammar>("=5!x?x=2!y?y?x"), "root(len cut word c len cut word b word c)");
+  EXPECT_EQ(shaped<tabled::grammar>("!x?x"), "root(cut word a)");
+}
+
+TEST(Symbols, TablesAreApart) {
+  EXPECT_EQ(shaped<tabled::grammar>("^x?x~x"), "root(rest word a stray c)");
+  EXPECT_EQ(shaped<tabled::grammar>("=2!x~x?x"), "root(len cut stray a word b)");
+}
+
+TEST(Symbols, ManyNamesInAScopeComeAndGo) {
+  // More names than the table starts with room for, declared in a scope over an x that one of them hides.
+  std::string input = "!x{#x";
+  std::string expected = "root(len rest cut";
+  for (std::uint32_t i = 0; i < 300; ++i) {
+    input += "!" + name_of(i);
+    expected += " len";
+  }
+  for (std::uint32_t i = 0; i < 300; i += 37) {
+    input += "?" + name_of(i);
+    expected += " word b";
+  }
+  input += "?x}?x?" + name_of(5) + "?" + name_of(299);
+  expected += " word c stray word b word a word a)";
+  EXPECT_EQ(shaped<scoped::grammar>(input), expected);
+}
+
+TEST(Symbols, AWorkspaceUsedAgainStartsWithEmptyTables) {
+  Workspace ws;
+  Tree tree;
+  parse_tree<scoped::grammar>("{!x?x", ws, tree);
+  EXPECT_EQ(shape(tree, tree.root()), "root(rest len word b)");
+  Tree second;
+  parse_tree<scoped::grammar>("?x}!y?y", ws, second);
+  EXPECT_EQ(shape(second, second.root()), "root(word a stray len word b)");
+}
+
+TEST(Symbols, TheWriterReplaysTheTables) {
+  for (const std::string_view input :
+       {"", "?x!x?x?y", "#x?x", "!ab?a?abc?ab", "!x#x?x", "!x{#x?x}?x", "{!x?x}?x", "!x{{#x}?x}?x", "!x}?x", "}{!x}}?x", "!?", "{!x{#x?x}?x}?x"}) {
+    Workspace ws;
+    Tree tree;
+    parse_tree<scoped::grammar>(input, ws, tree);
+    std::string out;
+    EXPECT_TRUE(write<scoped::grammar>(tree, ws, out)) << input;
+    EXPECT_EQ(out, input);
+  }
+  for (const std::string_view input : {"=2!x?x", "=5!x?x=2!y?y?x", "!x?x", "^x?x~x", "=2!x~x?x"}) {
+    Workspace ws;
+    Tree tree;
+    parse_tree<tabled::grammar>(input, ws, tree);
+    std::string out;
+    EXPECT_TRUE(write<tabled::grammar>(tree, ws, out)) << input;
+    EXPECT_EQ(out, input);
+  }
+}
+
+TEST(Symbols, TheWriterRefusesATreeWhoseLookupWouldFindOtherwise) {
+  // "!x?y" with the leaf that says y was found with tag 1: the parse finds no y.
+  Tree tree;
+  TreeBuilder b(tree, "!x?y", 100);
+  b.leaf(static_cast<std::uint16_t>(K::len), 1, 2);
+  b.leaf(static_cast<std::uint16_t>(K::word), 3, 4);
+  b.leaf(static_cast<std::uint16_t>(K::b), 4, 4);
+  b.finish(4);
+  Workspace ws;
+  std::string out;
+  EXPECT_FALSE(write<scoped::grammar>(tree, ws, out));
+}
+
+TEST(Limits, TheSymbolLimitStopsTheParseAndSaysWhere) {
+  Limits limits;
+  limits.symbols = 2;
+  Workspace ws(limits);
+  Recorder r;
+  const Result declared = parse<scoped::grammar>("!a!b!c!d", ws, r);
+  EXPECT_EQ(declared.status, Status::stopped_at_limit);
+  EXPECT_EQ(declared.limit, Limit::symbols);
+  EXPECT_EQ(declared.position, 6u);
+  // An open scope counts as a declaration does, and leaving it makes room again.
+  Recorder s;
+  const Result scopes = parse<scoped::grammar>("{!a}{!b}{{{", ws, s);
+  EXPECT_EQ(scopes.limit, Limit::symbols);
+  EXPECT_EQ(scopes.position, 11u);
+}
+
+TEST(Limits, AZeroSymbolLimitIsTheCallersMistake) {
+  Limits limits;
+  limits.symbols = 0;
+  EXPECT_THROW(Workspace{limits}, std::invalid_argument);
+}
+
 TEST(Limits, TheReturnDepthStopsTheParseAndSaysWhere) {
   Result res;
   Limits limits;

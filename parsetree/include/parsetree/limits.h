@@ -16,11 +16,13 @@
 #include <stdexcept>
 #include <vector>
 
+#include "parsetree/symbols.h"
+
 namespace parsetree {
 
 enum class Status : std::uint8_t { completed, stopped_at_limit };
 
-enum class Limit : std::uint8_t { no_limit, return_depth, nodes };
+enum class Limit : std::uint8_t { no_limit, return_depth, nodes, symbols };
 
 struct Result {
   Status status = Status::completed;
@@ -37,11 +39,14 @@ struct Limits {
   std::uint32_t return_depth = 4096;
   // Nodes in a tree, its root included.
   std::uint32_t nodes = 0xFFFFFFFEu;
+  // Declarations and open scopes in one symbol table, together.
+  std::uint32_t symbols = 1048576;
 
   // A limit of zero is the caller's mistake.
   const Limits& checked() const {
     if (return_depth == 0) throw std::invalid_argument("parsetree: the return-stack limit is zero");
     if (nodes == 0) throw std::invalid_argument("parsetree: the node limit is zero");
+    if (symbols == 0) throw std::invalid_argument("parsetree: the symbol limit is zero");
     return *this;
   }
 };
@@ -62,10 +67,19 @@ class Workspace {
     return _frames.data();
   }
 
+  // The grammar's symbol tables, each emptied. There are none until a grammar with tables uses the
+  // workspace, and their storage is kept.
+  SymbolTable* symbols(std::uint32_t tables) {
+    if (_symbols.size() < tables) _symbols.resize(tables);
+    for (std::uint32_t i = 0; i < tables; ++i) _symbols[i].reset(_limits.symbols);
+    return _symbols.data();
+  }
+
  private:
   Limits _limits;
   std::vector<std::uint32_t> _returns;
   std::vector<std::uint64_t> _frames;
+  std::vector<SymbolTable> _symbols;
 };
 
 }  // namespace parsetree

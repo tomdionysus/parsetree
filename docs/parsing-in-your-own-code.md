@@ -169,8 +169,12 @@ parsetree::Workspace ws{parsetree::Limits{.return_depth = 256, .nodes = 1'000'00
   The writer uses it too.
 - `nodes` (default 0xFFFFFFFE) caps the tree's size. It is the `full()` of the
   tree builder.
+- `symbols` (default 1048576) is how many declarations and open scopes,
+  together, one of a plugin's symbol tables may hold. A parse that needs more
+  stops with `Limit::symbols`. It matters only for a plugin that uses symbol
+  tables.
 - A limit of zero is a caller's mistake, and throws `std::invalid_argument`.
-- The workspace holds the return stack. Reuse one workspace across parses, to
+- The workspace holds the return stack and the symbol tables. Reuse one workspace across parses, to
   avoid allocating each time.
 
 ## Errors

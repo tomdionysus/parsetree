@@ -32,6 +32,7 @@ class Engine {
   using M = std::remove_cvref_t<decltype(G)>;
   static constexpr std::uint32_t N = M::state_count;
   static constexpr std::uint32_t stop_state = N;
+  static constexpr std::uint32_t tables = detail::table_count(G);
 
   struct Ctx {
     std::string_view src;
@@ -50,6 +51,7 @@ class Engine {
     std::array<std::uint64_t, G.frame_registers> f;  // the current frame's
     std::uint64_t* frames;                           // the frames saved by calls, one per depth
     std::uint32_t rhs;                               // the last operator's minimum for its right operand
+    SymbolTable* tables;                             // the grammar's symbol tables
   };
   using Routine = std::uint32_t (*)(Ctx&);
 
@@ -70,7 +72,8 @@ class Engine {
           {},
           {},
           workspace.frames(G.frame_registers),
-          0};
+          0,
+          tables > 0 ? workspace.symbols(tables) : nullptr};
     std::uint32_t s = 0;
     while (s < N) s = table[s](c);
     return Result{c.limit == Limit::no_limit ? Status::completed : Status::stopped_at_limit, c.limit, c.cur};
@@ -313,6 +316,12 @@ class Engine {
     return false;
   }
 
+  // A symbol table with no room stops the parse.
+  static bool declared(Ctx& c, bool room) {
+    if (!room) c.limit = Limit::symbols;
+    return room;
+  }
+
   // The token's literal and the terminator's, in source order: after the opens and leaves, before the
   // first close.
   template <std::uint32_t T>
@@ -349,8 +358,18 @@ class Engine {
       slot<a.arg>(c) = c.rhs;
     } else if constexpr (a.kind == ActionKind::capture) {
       slot<a.arg>(c) = detail::decimal(c.in + c.tb, c.te - c.tb);
-    } else {
+    } else if constexpr (a.kind == ActionKind::length) {
       slot<a.arg>(c) = c.te - c.tb;
+    } else if constexpr (a.kind == ActionKind::declare) {
+      return declared(c, c.tables[a.arg].declare(c.src.substr(c.tb, c.te - c.tb), a.value));
+    } else if constexpr (a.kind == ActionKind::declare_from) {
+      return declared(c, c.tables[a.arg].declare(c.src.substr(c.tb, c.te - c.tb), slot<static_cast<std::uint32_t>(a.value)>(c)));
+    } else if constexpr (a.kind == ActionKind::lookup) {
+      slot<static_cast<std::uint32_t>(a.value)>(c) = c.tables[a.arg].lookup(c.src.substr(c.tb, c.te - c.tb));
+    } else if constexpr (a.kind == ActionKind::scope_push) {
+      return declared(c, c.tables[a.arg].push());
+    } else {
+      c.tables[a.arg].pop();
     }
     return true;
   }

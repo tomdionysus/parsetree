@@ -13,7 +13,7 @@ tree / write): 254 / 230 / 78-89 against 346 / 262 / 307. The target (decision
 
 **In progress: the C99 plugin**, the hard slice first (the typedef ambiguity, declarators,
 precedence). It needs the rest of the design's instruction set (sections 3, 4,
-5, 6 and 9), none of it built yet. In order, each with its tests from the
+5, 6 and 9); steps 1 to 4 below are built. In order, each with its tests from the
 design, the compile-time checks taught each new kind and action, and the writer
 replaying it (section 7):
 1. Done: frame registers (decision 48). `frame(i)` names one, `reg(i)` a
@@ -21,36 +21,9 @@ replaying it (section 7):
    actions and restore it on `ret`, in the workspace's frame store.
 2. Done: `compare` (decision 49), `compare(r, with, less/equal/greater)`.
 3. Done: `wrap(kind, count)` (decision 50) and `infix` (decision 51).
-4. **In progress: symbol tables (decision 52).** The design is written (the
-   design's section 4, "Symbol tables"); no code yet. To build, in order:
-   - `parsetree/include/parsetree/symbols.h`: `SymbolTable` with `reset(limit)`,
-     `declare(name, tag)` and `push()` (false when full), `pop()`,
-     `lookup(name)`. Entries {text pointer, tag, length, hash, next}; a scope is
-     a marker entry; buckets a power of two, grown by relinking the entries in
-     order; FNV-1a.
-   - limits.h: `Limit::symbols`, `Limits::symbols` (default 1048576, zero is
-     the caller's mistake), `Workspace::symbols(tables)` giving the tables
-     reset.
-   - grammar.h: `table(i)` (over 255 a configuration error);
-     `ActionKind::declare`, `declare_from` (tag from a register), `lookup`,
-     `scope_push`, `scope_pop`, with `declare(table, tag-or-reg)`,
-     `lookup(table, reg)`, `scope_push(table)`, `scope_pop(table)`; add_state
-     notes the registers and sets `reads_token` for declare and lookup; a
-     `detail::table_count(m)` from the actions.
-   - engine.h: `Ctx::tables`; the four actions in `act` (its last `else` is
-     `length` today: give each kind its own branch); a full table sets
-     `Limit::symbols` and stops.
-   - writer.h: the same actions replayed on the workspace's tables with the
-     token from `token_of`; a full table returns false.
-   - Tests from the design: a declared name looks up as its tag and an
-     undeclared one as 0; an inner declaration hides an outer one until its
-     scope is popped; a pop with no scope open does nothing; an empty text
-     declares nothing; a tag from a register; two tables apart; the limit
-     stops the parse with `Limit::symbols` and the position; a zero limit
-     throws; round trips where only the lookup decides the path; the table
-     reused across parses starts empty.
-   - Then the guides (actions table, limits), the IoC check still passing, the
-     gates, GCC on the cluster, COMPLETED, commit and push.
+4. Done: symbol tables (decision 52): `declare`, `lookup`, `scope_push` and
+   `scope_pop` over `table(i)`, the table in `symbols.h`, the limit
+   `Limits::symbols`.
 5. `retag(map)` if the declarators need it; the seek actions only if a C
    construct is found that cannot be parsed without them.
 6. The C99 hard slice itself: preprocessed source, strict C99 (decision 21),

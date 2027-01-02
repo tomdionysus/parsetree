@@ -4,6 +4,26 @@ Newest first.
 
 ## 2027-01-02
 
+- Symbol tables (decision 52): `symbols.h` (`SymbolTable`: a hash of the name
+  chained through the declarations, a scope a marker entry), `table(i)`, the
+  actions `declare` (the tag a constant or a register), `lookup`, `scope_push`
+  and `scope_pop`, `Limit::symbols` and `Limits::symbols`,
+  `Workspace::symbols`, the engine's and the writer's replay, the compile-fail
+  case `table_over_255`, and both guides. Tests from the design's section 4: a
+  declared name looks up as its tag and any other as 0; a declaration hides an
+  earlier one; leaving a scope forgets its declarations and shows the hidden
+  ones; a pop with no scope open does nothing; an empty text; a tag from a
+  register; two tables apart; 300 names in a scope (the table grows); a
+  workspace reused starts empty; round trips decided only by the lookup; the
+  writer refusing a tree whose lookup would find otherwise; the limit stopping
+  the parse with its position; a zero limit throwing.
+  One test input of mine was wrong and was corrected, not the code: the test
+  grammar stops at a byte it does not expect without reading it, so that byte
+  is in no tree (the plugin guide, "Nothing enforces totality").
+  Gates, on the laptop: `./build/parsetree_tests` 101 of 101; the compile-time
+  checks reject each of 12 faults; `tools/ci.sh check` and `tools/ci.sh package` pass.
+  On corvus-saturn, GCC 14.2, Release with warnings as errors: 100 passed, 1
+  skipped (the fetched suite is absent there); the 12 faults rejected there too.
 - Infix (decision 51): the `Infix` state, `infix()`, `operators()`, `left()`,
   `right()`, the outcome `taken`, the action `precedence(reg)`, `run_infix` in
   the engine, the writer's operator check and replay, the check

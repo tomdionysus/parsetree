@@ -169,6 +169,8 @@ class Writer {
     std::array<std::uint64_t, G.registers> r{};
     std::array<std::uint64_t, F> f{};
     std::uint64_t* frames = workspace.frames(F);
+    constexpr std::uint32_t tables = detail::table_count(G);
+    SymbolTable* symbols = tables > 0 ? workspace.symbols(tables) : nullptr;
     auto slot = [&](std::uint32_t i) -> std::uint64_t& { return (i & detail::frame_bit) != 0 ? f.data()[i & 0xFFu] : r.data()[i]; };
 
     while (s < N) {
@@ -259,6 +261,24 @@ class Writer {
         }
         if (act.kind == ActionKind::precedence) {
           slot(act.arg) = rhs;
+          continue;
+        }
+        // The symbol actions, with the token as the parse had it. A full table is a tree no parse yields.
+        if (act.kind == ActionKind::declare || act.kind == ActionKind::declare_from) {
+          const std::uint64_t tag = act.kind == ActionKind::declare ? act.value : slot(static_cast<std::uint32_t>(act.value));
+          if (!symbols[act.arg].declare(token, tag)) return false;
+          continue;
+        }
+        if (act.kind == ActionKind::lookup) {
+          slot(static_cast<std::uint32_t>(act.value)) = symbols[act.arg].lookup(token);
+          continue;
+        }
+        if (act.kind == ActionKind::scope_push) {
+          if (!symbols[act.arg].push()) return false;
+          continue;
+        }
+        if (act.kind == ActionKind::scope_pop) {
+          symbols[act.arg].pop();
           continue;
         }
         const Event next = events.peek();

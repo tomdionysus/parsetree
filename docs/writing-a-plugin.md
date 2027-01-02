@@ -166,6 +166,10 @@ not have matched the written text; that belongs to tree editing.
 | `capture(r)` | Sets register `r` to the state's text read as a decimal number |
 | `length(r)` | Sets register `r` to the length of the state's text |
 | `precedence(r)` | In an `Infix` state's `taken` arm: sets register `r` to the minimum precedence for the operator's right operand |
+| `declare(table(t), tag)` | Declares the state's text as a name in symbol table `t`, with `tag`: a number, or a register whose value is used |
+| `lookup(table(t), r)` | Sets register `r` to the tag the state's text was last declared with in table `t`, or to 0 |
+| `scope_push(table(t))` | Opens a scope in table `t` |
+| `scope_pop(table(t))` | Leaves table `t`'s innermost scope, and forgets what was declared in it |
 
 - The state's text depends on the kind of state:
   - a `Match`: the key;
@@ -189,6 +193,44 @@ not have matched the written text; that belongs to tree editing.
   with its caller's values. `ret` puts the caller's frame back. This is how a
   value, such as a block's indentation, is handed down a recursion. `engine_test.cpp` has a
   netstring grammar that does this.
+
+### Symbol tables
+
+Some grammars cannot tell what a name is from the text around it: in C,
+`a * b;` declares a pointer if `a` was made a type by a `typedef`, and is a
+product if not. A symbol table is how a plugin remembers. It maps a name to a
+number, the tag, and it is written while the parse runs.
+
+```cpp
+struct TypeName : Span {   // the name a typedef declares
+  static constexpr auto rule = span(Ident,
+      matched >> leaf(K::name) >> declare(table(0), 1) >> go<AfterName>(), ...);
+};
+struct Name : Span {       // a name used later
+  static constexpr auto rule = span(Ident,
+      matched >> leaf(K::name) >> lookup(table(0), reg(0)) >> go<WhichName>(), ...);
+};
+struct WhichName : Compare {
+  static constexpr auto rule = compare(reg(0), 1u,
+      less >> go<Expression>(), equal >> go<Declaration>(), greater >> go<Expression>());
+};
+```
+
+- The name is the text of the state the action is in. `lookup` only sets a
+  register; a `Compare` state after it chooses the path.
+- A tag of 0 means "not declared", so declare with tags from 1.
+- A declaration hides any earlier one of the same name. `scope_pop` forgets the
+  declarations made since the matching `scope_push`, and the hidden ones show
+  again. A `scope_pop` with no scope open does nothing.
+- An empty text declares nothing, and looks up as 0.
+- A plugin may use up to 256 tables, `table(0)` to `table(255)`. They are
+  separate: a name in one is not in another.
+- The tables are empty at the start of each parse.
+- The caller limits how many declarations and open scopes a table may hold
+  (`Limits::symbols`). A parse that reaches the limit stops with
+  `Limit::symbols`.
+- `declare` and `lookup` read the state's text, as `capture` does, so the same
+  rule of the writer applies: that text must be in the tree, as a leaf or a key.
 
 ### Moves
 
@@ -300,6 +342,7 @@ above.
 | an empty key / a key given twice in one state / an empty terminator | What it says |
 | a comment with an empty opening or close | Both must be non-empty |
 | a register number over 255 | Registers are 0 to 255, of each sort |
+| a symbol table number over 255 | Tables are 0 to 255 |
 | a compare state reads nothing, so it has no skip rule | Put the skip on the state before it |
 | a node kind outside 0 to 0xFFFE / an open, leaf or wrap names a kind the plugin's name table does not have | The enum and `KindNames` must agree |
 | a wrap of no children | `n` is at least 1 |

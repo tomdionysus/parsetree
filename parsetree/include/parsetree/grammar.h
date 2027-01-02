@@ -46,7 +46,7 @@ struct KindNames;
 
 enum class StateKind : std::uint8_t { match, until, span, pattern, take, compare, infix };
 enum class MoveKind : std::uint8_t { go, call, ret, stop };
-enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length, wrap, precedence };
+enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length, wrap, precedence, declare, declare_from, lookup, scope_push, scope_pop };
 
 // What a transition does before it moves.
 struct Action {
@@ -116,6 +116,25 @@ constexpr Action length(Reg r) { return Action{ActionKind::length, r.index, 0}; 
 // In an infix state's taken arm: sets the register to the minimum precedence of the operator's right
 // operand, its precedence if it is right-associative and one more if it is left-associative.
 constexpr Action precedence(Reg r) { return Action{ActionKind::precedence, r.index, 0}; }
+
+// A symbol table: a map written during the parse from a name to a tag, with scopes. The name is the text
+// of the state the action is in; an empty text declares nothing and looks up as 0.
+struct Table {
+  std::uint32_t index;
+};
+constexpr Table table(std::uint32_t index) {
+  if (index >= 256) configuration_error("a symbol table number over 255");
+  return Table{index};
+}
+// Declares the name in the innermost scope with a tag, a constant or a register's value. It hides any
+// earlier declaration of the name until its scope is left.
+constexpr Action declare(Table t, std::uint64_t tag) { return Action{ActionKind::declare, t.index, tag}; }
+constexpr Action declare(Table t, Reg tag) { return Action{ActionKind::declare_from, t.index, tag.index}; }
+// Sets the register to the tag of the name's innermost declaration, or to 0 if it has none.
+constexpr Action lookup(Table t, Reg into) { return Action{ActionKind::lookup, t.index, into.index}; }
+// Opens a scope; leaves the innermost one with its declarations, or does nothing if none is open.
+constexpr Action scope_push(Table t) { return Action{ActionKind::scope_push, t.index, 0}; }
+constexpr Action scope_pop(Table t) { return Action{ActionKind::scope_pop, t.index, 0}; }
 
 // The moves.
 template <class S>
@@ -631,6 +650,18 @@ constexpr std::uint32_t add_chars(M& m, Cursor& at, std::string_view text) {
   return offset;
 }
 
+// How many symbol tables the machine's actions name.
+template <class M>
+constexpr std::uint32_t table_count(const M& m) {
+  std::uint32_t n = 0;
+  for (const Action& a : m.actions) {
+    const bool symbol = a.kind == ActionKind::declare || a.kind == ActionKind::declare_from || a.kind == ActionKind::lookup ||
+                        a.kind == ActionKind::scope_push || a.kind == ActionKind::scope_pop;
+    if (symbol && a.arg + 1 > n) n = a.arg + 1;
+  }
+  return n;
+}
+
 template <class M>
 constexpr void note_register(M& m, std::uint32_t index) {
   if (index == none) return;
@@ -743,7 +774,10 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
       if (a.kind == ActionKind::set || a.kind == ActionKind::capture || a.kind == ActionKind::length || a.kind == ActionKind::precedence)
         note_register(m, a.arg);
       precedence_outside_taken(a.kind == ActionKind::precedence && (T::kind != StateKind::infix || arm.outcome.tag != Tag::taken));
-      if (a.kind == ActionKind::capture || a.kind == ActionKind::length) t.reads_token = true;
+      if (a.kind == ActionKind::declare_from || a.kind == ActionKind::lookup) note_register(m, static_cast<std::uint32_t>(a.value));
+      if (a.kind == ActionKind::capture || a.kind == ActionKind::length || a.kind == ActionKind::declare || a.kind == ActionKind::declare_from ||
+          a.kind == ActionKind::lookup)
+        t.reads_token = true;
       if ((a.kind == ActionKind::open || a.kind == ActionKind::leaf || a.kind == ActionKind::wrap) && a.arg >= 0xFFFFu)
         configuration_error("a node kind outside 0 to 0xFFFE");
     }
