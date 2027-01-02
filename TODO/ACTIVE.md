@@ -42,6 +42,22 @@ replaying it (section 7):
    first (a node per prefix, then a `wrap` joining adjacent literals; see
    `COMPLETED.md`). A `wrap` whose count is a register would also have given a
    flat string without the quote leaf: a second case for the open question.
+   Where the work stands (2027-01-02): declarations are being designed, and
+   nothing of them is written. Notes for whoever resumes:
+   - Once the top level is a translation unit, `a = b;` at file scope is no
+     longer C. The expression tests then wrap their input in a function body
+     (`void f(void) { ... }`) and render the compound statement's children; one
+     test checks the shell; the end-of-input tests use whole trees.
+   - The writer (`writer.h`, `Events`): a wrapped node is entered with no
+     event, and where its children end it is a wrap event carrying its kind.
+     So a `wrap` does tell two outcomes apart, by kind, but only at the node's
+     end, never at its start.
+   - The register-counted `wrap` (the open question below) now has three
+     cases: the `(` of a declarator, a flat string, and a declaration whose
+     first token is a typedef name (without it, each block item needs a node
+     opened before its first token, as the findings below say). If the
+     declarations come out contorted without it, ask the maintainer before
+     adding it: it is an engine change.
    Findings so far (worked out, not yet built, so not decisions):
    - The writer needs a name in the tree before a lookup decides, so a name's
      leaf is emitted before the kind of the node around it is known. Nodes are
@@ -125,7 +141,8 @@ have since changed (`lookup` is an action, not a state; the run-time table is a
 hash), and has set the speed target (decision 42). The hosted CI passed on
 symbol tables (0dd0706) and on the layout commit (d689199), all nine jobs each;
 on the C99 expressions commit (9fb0f96) likewise; the run on the string
-literals commit is to be checked (GCC was not run on it before the push). Argus 0.2.0-rc.3 is connected; its
+literals commit (5355774) is to be checked (GCC was not run on it before the
+push). Argus 0.2.0-rc.3 is connected; its
 session owes nothing.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
