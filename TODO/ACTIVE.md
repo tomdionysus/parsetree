@@ -31,10 +31,18 @@ replaying it (section 7):
    increment of `plugins/c99/include/parsetree/plugins/c99.h` is written and not
    committed: expressions (Annex A.2.1) as expression statements, without
    casts, `sizeof` of a type name, string literals and compound literals. It
-   has never been compiled and has no tests; nothing about it is known to
-   work. Next: compile it, write its tests from A.2.1 in `plugins/c99/test/`,
-   add `parsetree_add_plugin(c99)` to `plugins/CMakeLists.txt`, then
-   declarations.
+   does not compile yet and has no tests; nothing about it is known to work.
+   Compiled once in a scratch probe (`build/scratch/c99_probe.cpp`, 3 s): the
+   reversibility checks refuse three states, and more may follow once these
+   are mended, since a state stops at its first fault:
+   - `Name` (state 6), outcome `end`: `text_not_in_the_tree`. A pattern's
+     `end` has consumed text, so it needs a leaf, as JSON's number does
+     (`truncated`). Read the pattern state's `end` in the engine first.
+   - `Constant` (state 7) and `Member` (state 12): `no_match` and `end` both
+     begin with the same leaf kind, so `writer_cannot_tell_apart`. Give `end`
+     a kind of its own, as JSON does (`missing` against `truncated`).
+   Next: mend those, write its tests from A.2.1 in `plugins/c99/test/`, add
+   `parsetree_add_plugin(c99)` to `plugins/CMakeLists.txt`, then declarations.
    Findings so far (worked out, not yet built, so not decisions):
    - The writer needs a name in the tree before a lookup decides, so a name's
      leaf is emitted before the kind of the node around it is known. Nodes are
@@ -116,7 +124,8 @@ template argument; if Argus wants that, a type-erased language handle is to be
 designed. The maintainer has yet to read the design, which decisions 51 and 52
 have since changed (`lookup` is an action, not a state; the run-time table is a
 hash), and has set the speed target (decision 42). The hosted CI passed on
-symbol tables (0dd0706), all nine jobs. Argus 0.2.0-rc.3 is connected; its
+symbol tables (0dd0706), all nine jobs; the run on the layout commit (d689199)
+was started and its result is not yet seen: check it first. Argus 0.2.0-rc.3 is connected; its
 session owes nothing.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
