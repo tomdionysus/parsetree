@@ -291,3 +291,25 @@ still said nothing parsed, was corrected. No code changed, so no gate but
   block, 36 formatted); `tools/ci.sh package`. No engine, writer or plugin code
   changed, so no cluster build was run; the hosted CI is the GCC and sanitizer
   gate for this commit.
+- The hosted CI passed on d689199, all nine jobs.
+
+## C99: expressions (2027-01-02)
+
+`plugins/c99/include/parsetree/plugins/c99.h`: Annex A.2.1 as expression
+statements and the null statement, 18 states: prefix and postfix operators,
+calls, subscripts, members, the conditional, and every binary operator with
+assignment and the comma through `infix`, nodes named after the fact with `wrap`.
+Without casts, `sizeof` of a type name, compound literals and string literals.
+
+- The first compile was refused by the reversibility checks in three states (a
+  pattern's `end` with no leaf; `no_match` and `end` beginning with the same leaf
+  kind, twice). Mended by giving each `end` a kind of its own (`truncated`,
+  `partial`). Before any test ran, reading the grammar against the planned error
+  cases showed a missing colon gave a conditional of six children under a `wrap`
+  of five; the colon is now always a leaf (`colon` or `missing_colon`).
+- Tests: 11 in `plugins/c99/test/c99_test.cpp`, the expected trees written from
+  6.5 and A.2.1 before the first run, each input also written back and compared.
+  All passed on the first run.
+- Gates, on the laptop: `./build/parsetree_tests` 114 of 114; `tools/ci.sh check`
+  (39 files with the header block, 38 formatted); `tools/ci.sh package`. GCC and
+  the sanitizers: the hosted CI only, after the push.

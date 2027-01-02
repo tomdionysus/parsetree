@@ -27,22 +27,16 @@ replaying it (section 7):
 5. Not needed for C99: `retag` changes kinds and not depth, and the C
    ambiguities differ in depth. One seek question is open, below.
 6. **Next: the C99 hard slice itself**: preprocessed source, strict C99
-   (decision 21), tests from the standard's Annex A grammar. A first
-   increment of `plugins/c99/include/parsetree/plugins/c99.h` is written and not
-   committed: expressions (Annex A.2.1) as expression statements, without
-   casts, `sizeof` of a type name, string literals and compound literals. It
-   does not compile yet and has no tests; nothing about it is known to work.
-   Compiled once in a scratch probe (`build/scratch/c99_probe.cpp`, 3 s): the
-   reversibility checks refuse three states, and more may follow once these
-   are mended, since a state stops at its first fault:
-   - `Name` (state 6), outcome `end`: `text_not_in_the_tree`. A pattern's
-     `end` has consumed text, so it needs a leaf, as JSON's number does
-     (`truncated`). Read the pattern state's `end` in the engine first.
-   - `Constant` (state 7) and `Member` (state 12): `no_match` and `end` both
-     begin with the same leaf kind, so `writer_cannot_tell_apart`. Give `end`
-     a kind of its own, as JSON does (`missing` against `truncated`).
-   Next: mend those, write its tests from A.2.1 in `plugins/c99/test/`, add
-   `parsetree_add_plugin(c99)` to `plugins/CMakeLists.txt`, then declarations.
+   (decision 21), tests from the standard's Annex A grammar.
+   Built and pushed: expressions (Annex A.2.1) as expression statements, in
+   `plugins/c99/`, with 11 tests from 6.5 and A.2.1 (gates in `COMPLETED.md`).
+   Not in it yet, since they need declarations: casts, `sizeof` of a type
+   name, compound literals; and string and character literals, which need
+   only states. Stated deviation: the left of an assignment may be any
+   expression. Next, in order: string and character literals (6.4.4.4,
+   6.4.5); declarations with the symbol table (specifiers, declarators,
+   typedef names), then casts and `sizeof (type)`; statements and function
+   definitions; then the open question below.
    Findings so far (worked out, not yet built, so not decisions):
    - The writer needs a name in the tree before a lookup decides, so a name's
      leaf is emitted before the kind of the node around it is known. Nodes are
@@ -124,8 +118,9 @@ template argument; if Argus wants that, a type-erased language handle is to be
 designed. The maintainer has yet to read the design, which decisions 51 and 52
 have since changed (`lookup` is an action, not a state; the run-time table is a
 hash), and has set the speed target (decision 42). The hosted CI passed on
-symbol tables (0dd0706), all nine jobs; the run on the layout commit (d689199)
-was started and its result is not yet seen: check it first. Argus 0.2.0-rc.3 is connected; its
+symbol tables (0dd0706) and on the layout commit (d689199), all nine jobs each;
+the run on the C99 expressions commit is to be checked (GCC was not run on it
+before the push). Argus 0.2.0-rc.3 is connected; its
 session owes nothing.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6

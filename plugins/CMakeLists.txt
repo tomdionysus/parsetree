@@ -26,4 +26,5 @@ function(parsetree_add_plugin name)
   endif()
 endfunction()
 
+parsetree_add_plugin(c99)
 parsetree_add_plugin(json)
