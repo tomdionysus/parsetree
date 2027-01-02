@@ -93,6 +93,27 @@ TEST(Match, AWalkThatRunsOutPartwayThroughAKeyIsNoMatch) {
   EXPECT_EQ(r.out, "leaf4[0,2) ");
 }
 
+// A byte that is a whole key: the walk always takes a key there, so a no_match says the next byte is not
+// it, though other keys are longer (the design, section 8). Span's no_match would otherwise close a cycle.
+namespace sure {
+struct Keys;
+struct Other;
+struct Keys : Match {
+  static constexpr auto rule = match(on("x") >> leaf(K::a) >> go<Keys>(), on("yy") >> leaf(K::b) >> go<Keys>(), no_match >> go<Other>(), end >> stop());
+};
+struct Other : Span {
+  static constexpr auto rule = span(~bytes("x"), matched >> leaf(K::stray) >> go<Keys>(), no_match >> go<Keys>(), end >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Keys, Other>();
+}  // namespace sure
+
+TEST(Match, ANoMatchSaysTheNextByteIsNoWholeKey) {
+  Recorder r;
+  Workspace ws;
+  EXPECT_TRUE(parse<sure::grammar>("xyyzx", ws, r).completed());
+  EXPECT_EQ(r.out, "leaf0[0,1) leaf1[1,3) leaf8[3,4) leaf0[4,5) ");
+}
+
 // A pattern: the longest match, the return to the longest passed, no_match, and end with the rest of the
 // input as its token (the design, sections 3 and 5).
 namespace patterns {

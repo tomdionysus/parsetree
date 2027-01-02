@@ -349,3 +349,34 @@ every case, and the writer's refusal of a wrong count.
   `tools/ci.sh package` pass.
 - GCC and the sanitizers: not run before the push; the hosted CI is their gate.
 - The hosted CI passed on e59ebe2, all nine jobs.
+
+## C99 step 1a: declarations and function definitions (2027-01-02)
+
+The translation unit as external declarations; declaration specifiers
+(storage class, typedef, type specifiers, qualifiers, inline) and typedef names
+from symbol table 0; declarators (pointers with qualifiers, names, groups,
+arrays with `static` and qualifiers, function declarators with parameter type
+lists, identifier lists or nothing, abstract declarators); an
+assignment-expression as initialiser; function definitions; compound statements
+of declarations, expression statements and null statements, with a scope each.
+Scopes: a block's ends with it; a parameter list's ends with the function
+declarator unless the declarator is a function definition's, then with the
+body; 6.7.5.3p11 for a bracket and a typedef name in a parameter. The stated
+deviations are in the header comment of `c99.h`. 73 states, 56 kinds.
+
+- One change to the engine, in the check only: after a `Match`'s `no_match`
+  the next byte is none that is a whole key, unless a key beginning with it ends
+  in the boundary (`sure_bytes` in `grammar.h`, replacing `single_bytes`). The
+  check could not otherwise see that a block item always consumes a byte, and
+  refused `Block` as a cycle. Tested by `Match.ANoMatchSaysTheNextByteIsNoWholeKey`
+  (a grammar that builds only with it) and `compile_fail/no_progress_boundary.cpp`
+  (the boundary case, a real loop, still refused).
+- Tests: the 17 expression tests now read block items in a function body
+  (truncated literals moved to a body the input ends in); 16 new `C99.*` tests
+  from A.2.2, A.2.3, A.2.4, 6.2.1, 6.7 and 6.9.1, with the expected trees written
+  before the first run. First run: 142 of 144; the 2 failures were 3 expected
+  strings with one closing bracket too many, counted by hand against the shape.
+- Gates, on the laptop, Clang: `./build/parsetree_tests` 145 of 145; the
+  configure rejects each of 13 compile-fail faults; `tools/ci.sh check` (39
+  files, 38 formatted); `tools/ci.sh package`. GCC and the sanitizers: the hosted
+  CI, after the push.

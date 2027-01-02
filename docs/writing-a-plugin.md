@@ -365,7 +365,7 @@ above.
 | a kind that is wrapped is also opened or made a leaf | The writer knows a wrapped node by its kind: give it a kind of its own |
 | a pattern with an empty byte set / a pattern whose DFA has more than 65534 states | Simplify the pattern |
 | a state the parse can never enter | Remove it, or reach it |
-| a cycle of transitions none of which need consume a byte | A loop that could spin forever without reading. Often a `min = 0` span, or a `no_match` arm, that leads back to where it started |
+| a cycle of transitions none of which need consume a byte | A loop that could spin forever without reading. Often a `min = 0` span, or a `no_match` arm, that leads back to where it started. The check knows what a state's outcome says of the next byte: after a `Match`'s `no_match`, that it is no byte that is a whole key (unless a longer key from that byte ends in the boundary); after a `Pattern`'s, that it cannot match alone. A loop that always reads in practice may need its states arranged so that the check can see it |
 | a close on a path where no node of the plugin's is open | Some path reaches a `close()` with nothing open |
 | an outcome consumes text no leaf holds and the grammar does not fix | See the writer's rules below |
 | two outcomes of a state may begin with the same tree event, so the writer cannot tell which was taken | See the writer's rules below |

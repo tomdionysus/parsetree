@@ -5,9 +5,9 @@
 // Licensed under the MIT License - see LICENSE
 //
 
-// The C99 plugin, so far its expressions: the trees ISO/IEC 9899:1999 gives, by the grammar of Annex
-// A.2.1 and the clauses of 6.5 named at each test, and the error nodes for what is not an expression.
-// Every input is also written back and compared.
+// The C99 plugin, so far its declarations, function definitions, compound statements and expressions: the
+// trees ISO/IEC 9899:1999 gives, by the grammar of Annex A.2 and the clauses named at each test, and the
+// error nodes for what the grammar does not take. Every input is also written back and compared.
 
 #include "parsetree/plugins/c99.h"
 
@@ -24,10 +24,11 @@ namespace {
 using namespace parsetree;
 namespace c99 = parsetree::plugins::c99;
 
-constexpr std::array<const char*, 34> names = {"id",   "num",    "pre",     "post",   "op",       "acc",    "q",     "paren",   "sub",
-                                               "args", "unary",  "postfix", "index",  "call",     "member", "bin",   "cond",    "stmt",
-                                               "err",  "miss",   "mname",   "mcolon", "unclosed", "stray",  "trunc", "partial", "colon",
-                                               "null", "string", "char",    "quote",  "chars",    "inval",  "unterm"};
+constexpr std::array<const char*, 56> names = {
+    "id",     "num",  "pre",   "post",  "op",     "acc",    "q",      "paren",  "sub",      "args",    "unary",    "postfix", "index", "call",
+    "member", "bin",  "cond",  "stmt",  "err",    "miss",   "mname",  "mcolon", "unclosed", "stray",   "trunc",    "partial", "colon", "null",
+    "string", "char", "quote", "chars", "inval",  "unterm", "decl",   "fndef",  "block",    "storage", "typedef",  "type",    "qual",  "fnspec",
+    "tname",  "ptr",  "star",  "array", "bounds", "func",   "params", "param",  "lparen",   "group",   "ellipsis", "comma",   "eq",    "init"};
 
 void render(const Tree& tree, std::uint32_t n, std::string& out) {
   const Node& node = tree[n];
@@ -47,25 +48,69 @@ void render(const Tree& tree, std::uint32_t n, std::string& out) {
   out += ")";
 }
 
-// The top-level nodes, each rendered, space-separated; the tree is written back and must give the input.
-std::string parse(std::string_view input) {
-  Workspace ws;
-  Tree tree;
-  const Result res = parse_tree<c99::grammar>(input, ws, tree);
-  EXPECT_TRUE(res.completed()) << input;
-  EXPECT_EQ(res.position, input.size()) << input;
-  std::string written;
-  EXPECT_TRUE(write<c99::grammar>(tree, ws, written)) << input;
-  EXPECT_EQ(written, input);
+// The children of a node, each rendered, space-separated.
+std::string children(const Tree& tree, std::uint32_t n) {
   std::string out;
-  for (std::uint32_t c = tree[0].first_child; c != none; c = tree[c].next_sibling) {
+  for (std::uint32_t c = tree[n].first_child; c != none; c = tree[c].next_sibling) {
     if (!out.empty()) out += " ";
     render(tree, c, out);
   }
   return out;
 }
 
-// A.2.3: expression-statement is an optional expression and a semicolon.
+// Parses the input, which must be taken whole, and writes the tree back, which must give the input.
+void read(std::string_view input, Workspace& ws, Tree& tree) {
+  const Result res = parse_tree<c99::grammar>(input, ws, tree);
+  EXPECT_TRUE(res.completed()) << input;
+  EXPECT_EQ(res.position, input.size()) << input;
+  std::string written;
+  EXPECT_TRUE(write<c99::grammar>(tree, ws, written)) << input;
+  EXPECT_EQ(written, input);
+}
+
+// The external declarations of a translation unit.
+std::string whole(std::string_view input) {
+  Workspace ws;
+  Tree tree;
+  read(input, ws, tree);
+  return children(tree, 0);
+}
+
+// The block items of the body of a function definition, void f(void), that holds the input and ends
+// with the tail.
+std::string inside(std::string_view input, std::string_view tail) {
+  const std::string text = "void f(void) {" + std::string(input) + std::string(tail);
+  Workspace ws;
+  Tree tree;
+  read(text, ws, tree);
+  const std::uint32_t definition = tree[0].first_child;
+  if (definition == none || tree[definition].next_sibling != none) {
+    ADD_FAILURE() << "not one external declaration: " << text;
+    return children(tree, 0);
+  }
+  std::string shell;
+  std::uint32_t last = none;
+  for (std::uint32_t c = tree[definition].first_child; c != none; c = tree[c].next_sibling) {
+    if (tree[c].next_sibling == none) {
+      last = c;
+      break;
+    }
+    if (!shell.empty()) shell += " ";
+    render(tree, c, shell);
+  }
+  EXPECT_EQ(shell, "type'void' (func id'f' (params lparen'(' (param type'void')))") << text;
+  if (last == none) return "";
+  return children(tree, last);
+}
+
+// Block items, in a body that is closed.
+std::string parse(std::string_view input) { return inside(input, "}"); }
+
+// Block items, in a body the input ends in: the block's own unclosed leaf comes last.
+std::string cut_off(std::string_view input) { return inside(input, ""); }
+
+// A.2.3: expression-statement is an optional expression and a semicolon. The expression tests read
+// block items in a function body.
 TEST(C99, ExpressionStatements) {
   EXPECT_EQ(parse("a;"), "(stmt id'a')");
   EXPECT_EQ(parse(" a ;\n b ; "), "(stmt id'a') (stmt id'b')");
@@ -223,17 +268,17 @@ TEST(C99, LiteralsAreOperands) {
 TEST(C99, BadLiterals) {
   EXPECT_EQ(parse("\"a\\qb\";"), "(stmt (string quote'\"' chars'a' inval'\\qb'))");
   EXPECT_EQ(parse("\"a\\xg\";"), "(stmt (string quote'\"' chars'a' inval'\\xg'))");
-  EXPECT_EQ(parse("\"abc"), "(stmt (string quote'\"' chars'abc' trunc'') unclosed'')");
+  EXPECT_EQ(cut_off("\"abc"), "(stmt (string quote'\"' chars'abc' trunc'') unclosed'') unclosed''");
   EXPECT_EQ(parse("\"abc\n;"), "(stmt (string quote'\"' chars'abc' unterm''))");
-  EXPECT_EQ(parse("\"abc\\"), "(stmt (string quote'\"' chars'abc' inval'\\' trunc'') unclosed'')");
+  EXPECT_EQ(cut_off("\"abc\\"), "(stmt (string quote'\"' chars'abc' inval'\\' trunc'') unclosed'') unclosed''");
   EXPECT_EQ(parse("\"a\\q\n;"), "(stmt (string quote'\"' chars'a' inval'\\q' unterm''))");
   EXPECT_EQ(parse("'';"), "(stmt (char quote''' miss''))");
   EXPECT_EQ(parse("L'';"), "(stmt (char quote'L'' miss''))");
-  EXPECT_EQ(parse("'a"), "(stmt (char quote''' chars'a' trunc'') unclosed'')");
+  EXPECT_EQ(cut_off("'a"), "(stmt (char quote''' chars'a' trunc'') unclosed'') unclosed''");
   EXPECT_EQ(parse("'a\n;"), "(stmt (char quote''' chars'a' unterm''))");
   EXPECT_EQ(parse("'\\q';"), "(stmt (char quote''' miss'' inval'\\q'))");
   EXPECT_EQ(parse("'a\\q';"), "(stmt (char quote''' chars'a' inval'\\q'))");
-  EXPECT_EQ(parse("'"), "(stmt (char quote''' partial'' trunc'') unclosed'')");
+  EXPECT_EQ(cut_off("'"), "(stmt (char quote''' partial'' trunc'') unclosed'') unclosed''");
   EXPECT_EQ(parse("L \"a\";"), "(stmt (err id'L' stray'\"a\"'))");
 }
 
@@ -247,7 +292,200 @@ TEST(C99, ErrorNodes) {
   EXPECT_EQ(parse("a b;"), "(stmt (err id'a' stray'b'))");
   EXPECT_EQ(parse("a ? b;"), "(stmt (cond id'a' q'?' id'b' mcolon'' miss''))");
   EXPECT_EQ(parse("a.;"), "(stmt (member id'a' acc'.' mname''))");
-  EXPECT_EQ(parse("a ="), "(stmt (bin id'a' op'=' trunc'') unclosed'')");
+  EXPECT_EQ(cut_off("a ="), "(stmt (bin id'a' op'=' trunc'') unclosed'') unclosed''");
+  EXPECT_EQ(parse("a ="), "(stmt (bin id'a' op'=' miss'') unclosed'')");
+  EXPECT_EQ(parse(");"), "(stmt (err stray')'))");
+  EXPECT_EQ(parse(") ;"), "(stmt (err stray')'))");
+  EXPECT_EQ(cut_off("a"), "(stmt id'a' unclosed'') unclosed''");
+}
+
+// A.2.4: a translation unit is external declarations; 6.9.1: a function definition is declaration
+// specifiers, a declarator and a compound statement.
+TEST(C99, FunctionDefinitions) {
+  EXPECT_EQ(whole(""), "");
+  EXPECT_EQ(whole("int f(int a) { a; }"), "(fndef type'int' (func id'f' (params lparen'(' (param type'int' id'a'))) (block (stmt id'a')))");
+  EXPECT_EQ(whole("int main() { }"), "(fndef type'int' (func id'main' (params lparen'(')) (block))");
+  EXPECT_EQ(whole("static int *f(void) { ; }"),
+            "(fndef storage'static' type'int' (ptr star'*' (func id'f' (params lparen'(' (param type'void')))) (block null';'))");
+  EXPECT_EQ(whole("void f(void) { } void g(void) { }"),
+            "(fndef type'void' (func id'f' (params lparen'(' (param type'void'))) (block)) "
+            "(fndef type'void' (func id'g' (params lparen'(' (param type'void'))) (block))");
+}
+
+// 6.8.2: a compound statement holds declarations and statements in any order, and may hold another.
+TEST(C99, CompoundStatements) {
+  EXPECT_EQ(parse("int x; x = 1; int y = x; { y; }"),
+            "(decl type'int' id'x') (stmt (bin id'x' op'=' num'1')) (decl type'int' (init id'y' eq'=' id'x')) (block (stmt id'y'))");
+  EXPECT_EQ(parse("{}"), "(block)");
+  EXPECT_EQ(parse("{ { } ; }"), "(block (block) null';')");
+}
+
+// 6.7: declaration specifiers in any order, then the declarators; 6.7p2 lets a declaration have none
+// where it declares a tag, and the grammar lets any.
+TEST(C99, Declarations) {
+  EXPECT_EQ(whole("int x;"), "(decl type'int' id'x')");
+  EXPECT_EQ(whole("extern const unsigned long int x;"), "(decl storage'extern' qual'const' type'unsigned' type'long' type'int' id'x')");
+  EXPECT_EQ(whole("static inline int f(void);"), "(decl storage'static' fnspec'inline' type'int' (func id'f' (params lparen'(' (param type'void'))))");
+  EXPECT_EQ(whole("int x, y;"), "(decl type'int' id'x' comma',' id'y')");
+  EXPECT_EQ(whole("int;"), "(decl type'int')");
+  EXPECT_EQ(whole("int x; char y;"), "(decl type'int' id'x') (decl type'char' id'y')");
+  EXPECT_EQ(whole("_Bool b; float _Complex c;"), "(decl type'_Bool' id'b') (decl type'float' type'_Complex' id'c')");
+  EXPECT_EQ(whole("register volatile short s; auto restrict signed t;"),
+            "(decl storage'register' qual'volatile' type'short' id's') (decl storage'auto' qual'restrict' type'signed' id't')");
+}
+
+// 6.4.1: a keyword is one only as a whole word.
+TEST(C99, KeywordsAreWholeWords) {
+  EXPECT_EQ(whole("int integer, constant;"), "(decl type'int' id'integer' comma',' id'constant')");
+  EXPECT_EQ(parse("int x; intx;"), "(decl type'int' id'x') (stmt id'intx')");
+}
+
+// 6.7.8: an initialiser is an assignment-expression, so the comma after it separates declarators.
+TEST(C99, Initialisers) {
+  EXPECT_EQ(whole("int x = 1;"), "(decl type'int' (init id'x' eq'=' num'1'))");
+  EXPECT_EQ(whole("int x = 1, y = a + b, z;"), "(decl type'int' (init id'x' eq'=' num'1') comma',' (init id'y' eq'=' (bin id'a' op'+' id'b')) comma',' id'z')");
+  EXPECT_EQ(whole("int *p = &x;"), "(decl type'int' (init (ptr star'*' id'p') eq'=' (unary pre'&' id'x')))");
+  EXPECT_EQ(whole("char s[] = \"ab\";"), "(decl type'char' (init (array id's' (bounds)) eq'=' (string quote'\"' chars'ab')))");
+  EXPECT_EQ(whole("int x = a ? b : c;"), "(decl type'int' (init id'x' eq'=' (cond id'a' q'?' id'b' colon':' id'c')))");
+}
+
+// 6.7.5.1: a pointer is a star, its qualifiers, and what it points at.
+TEST(C99, Pointers) {
+  EXPECT_EQ(whole("int *p;"), "(decl type'int' (ptr star'*' id'p'))");
+  EXPECT_EQ(whole("int * const * volatile p;"), "(decl type'int' (ptr star'*' qual'const' (ptr star'*' qual'volatile' id'p')))");
+  EXPECT_EQ(whole("int *p, q, **r;"), "(decl type'int' (ptr star'*' id'p') comma',' id'q' comma',' (ptr star'*' (ptr star'*' id'r')))");
+}
+
+// 6.7.5.2: an array declarator, its size an assignment-expression or absent; in a parameter, static and
+// qualifiers may stand before it.
+TEST(C99, Arrays) {
+  EXPECT_EQ(whole("int a[3];"), "(decl type'int' (array id'a' (bounds num'3')))");
+  EXPECT_EQ(whole("int a[];"), "(decl type'int' (array id'a' (bounds)))");
+  EXPECT_EQ(whole("int a[2][3];"), "(decl type'int' (array (array id'a' (bounds num'2')) (bounds num'3')))");
+  EXPECT_EQ(whole("int a[n + 1];"), "(decl type'int' (array id'a' (bounds (bin id'n' op'+' num'1'))))");
+  EXPECT_EQ(whole("void f(int a[static 3], int b[const]);"),
+            "(decl type'void' (func id'f' (params lparen'(' (param type'int' (array id'a' (bounds storage'static' num'3'))) "
+            "(param type'int' (array id'b' (bounds qual'const'))))))");
+}
+
+// 6.7.5: the suffixes of a direct declarator bind tighter than the pointer before it, and brackets
+// group.
+TEST(C99, DeclaratorsGroup) {
+  EXPECT_EQ(whole("int *a[3];"), "(decl type'int' (ptr star'*' (array id'a' (bounds num'3'))))");
+  EXPECT_EQ(whole("int (*a)[3];"), "(decl type'int' (array (group lparen'(' (ptr star'*' id'a')) (bounds num'3')))");
+  EXPECT_EQ(whole("int (x);"), "(decl type'int' (group lparen'(' id'x'))");
+  EXPECT_EQ(whole("int ((x));"), "(decl type'int' (group lparen'(' (group lparen'(' id'x')))");
+}
+
+// 6.7.5.3: a function declarator with a parameter type list, an identifier list, or nothing; the examples
+// are 6.7.5.3p16's and 7.14.1.1's.
+TEST(C99, FunctionDeclarators) {
+  EXPECT_EQ(whole("int f(void);"), "(decl type'int' (func id'f' (params lparen'(' (param type'void'))))");
+  EXPECT_EQ(whole("int f();"), "(decl type'int' (func id'f' (params lparen'(')))");
+  EXPECT_EQ(whole("int f(int a, char *b);"), "(decl type'int' (func id'f' (params lparen'(' (param type'int' id'a') (param type'char' (ptr star'*' id'b')))))");
+  EXPECT_EQ(whole("int f(int, ...);"), "(decl type'int' (func id'f' (params lparen'(' (param type'int') ellipsis'...')))");
+  EXPECT_EQ(whole("int f(a, b);"), "(decl type'int' (func id'f' (params lparen'(' id'a' id'b')))");
+  EXPECT_EQ(whole("int *f(void);"), "(decl type'int' (ptr star'*' (func id'f' (params lparen'(' (param type'void')))))");
+  EXPECT_EQ(whole("int (*fp)(int);"), "(decl type'int' (func (group lparen'(' (ptr star'*' id'fp')) (params lparen'(' (param type'int'))))");
+  EXPECT_EQ(whole("int (*apfi[3])(int *x, int *y);"),
+            "(decl type'int' (func (group lparen'(' (ptr star'*' (array id'apfi' (bounds num'3')))) "
+            "(params lparen'(' (param type'int' (ptr star'*' id'x')) (param type'int' (ptr star'*' id'y')))))");
+  EXPECT_EQ(whole("void (*signal(int sig, void (*func)(int)))(int);"),
+            "(decl type'void' (func (group lparen'(' (ptr star'*' (func id'signal' (params lparen'(' (param type'int' id'sig') "
+            "(param type'void' (func (group lparen'(' (ptr star'*' id'func')) (params lparen'(' (param type'int')))))))) "
+            "(params lparen'(' (param type'int'))))");
+}
+
+// 6.7.5.3 and 6.7.6: a parameter's declarator may be abstract, the same shape without its name.
+TEST(C99, AbstractDeclaratorsInParameters) {
+  EXPECT_EQ(whole("void f(int *, int [3], int (*)(void), int (void), int *[2], int (*)[2]);"),
+            "(decl type'void' (func id'f' (params lparen'(' (param type'int' (ptr star'*')) (param type'int' (array (bounds num'3'))) "
+            "(param type'int' (func (group lparen'(' (ptr star'*')) (params lparen'(' (param type'void')))) "
+            "(param type'int' (func (params lparen'(' (param type'void')))) (param type'int' (ptr star'*' (array (bounds num'2')))) "
+            "(param type'int' (array (group lparen'(' (ptr star'*')) (bounds num'2'))))))");
+}
+
+// 6.7.7: a typedef name is a type specifier once declared, wherever typedef stood among the specifiers.
+TEST(C99, TypedefNames) {
+  EXPECT_EQ(whole("typedef int T; T x;"), "(decl typedef'typedef' type'int' id'T') (decl (tname id'T') id'x')");
+  EXPECT_EQ(whole("typedef int T; T *p, q;"), "(decl typedef'typedef' type'int' id'T') (decl (tname id'T') (ptr star'*' id'p') comma',' id'q')");
+  EXPECT_EQ(whole("typedef int T; const T x; static T y;"),
+            "(decl typedef'typedef' type'int' id'T') (decl qual'const' (tname id'T') id'x') (decl storage'static' (tname id'T') id'y')");
+  EXPECT_EQ(whole("int typedef T; T x;"), "(decl type'int' typedef'typedef' id'T') (decl (tname id'T') id'x')");
+  EXPECT_EQ(whole("typedef int T, *P; P p;"), "(decl typedef'typedef' type'int' id'T' comma',' (ptr star'*' id'P')) (decl (tname id'P') id'p')");
+  EXPECT_EQ(whole("typedef int (*F)(void); F g;"),
+            "(decl typedef'typedef' type'int' (func (group lparen'(' (ptr star'*' id'F')) (params lparen'(' (param type'void')))) "
+            "(decl (tname id'F') id'g')");
+  EXPECT_EQ(whole("typedef int T; T f(T a) { T b; }"),
+            "(decl typedef'typedef' type'int' id'T') (fndef (tname id'T') (func id'f' (params lparen'(' (param (tname id'T') id'a'))) "
+            "(block (decl (tname id'T') id'b')))");
+}
+
+// 6.8.2 and 6.7.7: at the start of a block item a typedef name begins a declaration and any other name
+// an expression.
+TEST(C99, DeclarationOrExpression) {
+  EXPECT_EQ(whole("typedef int T; void f(void) { T * x; }"),
+            "(decl typedef'typedef' type'int' id'T') (fndef type'void' (func id'f' (params lparen'(' (param type'void'))) "
+            "(block (decl (tname id'T') (ptr star'*' id'x'))))");
+  EXPECT_EQ(parse("T * x;"), "(stmt (bin id'T' op'*' id'x'))");
+  EXPECT_EQ(parse("typedef int T; T * x; T (y);"),
+            "(decl typedef'typedef' type'int' id'T') (decl (tname id'T') (ptr star'*' id'x')) (decl (tname id'T') (group lparen'(' id'y'))");
+  EXPECT_EQ(parse("f (y);"), "(stmt (call id'f' (args id'y')))");
+}
+
+// 6.2.1p4: a name declared in a block hides the outer one until the block ends; 6.7.2p2 and 6.7.7p3: once
+// a type specifier has been seen, a typedef name is the declarator.
+TEST(C99, ScopeOfTypedefNames) {
+  EXPECT_EQ(whole("typedef int T; void f(void) { int T; T = 1; } T x;"),
+            "(decl typedef'typedef' type'int' id'T') (fndef type'void' (func id'f' (params lparen'(' (param type'void'))) "
+            "(block (decl type'int' id'T') (stmt (bin id'T' op'=' num'1')))) (decl (tname id'T') id'x')");
+  EXPECT_EQ(parse("typedef int T; { T T; T; { T; } } T x;"),
+            "(decl typedef'typedef' type'int' id'T') (block (decl (tname id'T') id'T') (stmt id'T') (block (stmt id'T'))) (decl (tname id'T') id'x')");
+  EXPECT_EQ(parse("typedef int T; { int T; } T x;"), "(decl typedef'typedef' type'int' id'T') (block (decl type'int' id'T')) (decl (tname id'T') id'x')");
+  EXPECT_EQ(whole("void f(void) { typedef int T; T x; } T;"),
+            "(fndef type'void' (func id'f' (params lparen'(' (param type'void'))) (block (decl typedef'typedef' type'int' id'T') (decl (tname id'T') id'x'))) "
+            "(err (decl id'T'))");
+}
+
+// 6.2.1p4: a parameter's scope ends with the function declarator, unless the declarator is a function
+// definition's, and then with its body.
+TEST(C99, ScopeOfParameters) {
+  EXPECT_EQ(whole("typedef int T; void f(int T); T x;"),
+            "(decl typedef'typedef' type'int' id'T') (decl type'void' (func id'f' (params lparen'(' (param type'int' id'T')))) (decl (tname id'T') id'x')");
+  EXPECT_EQ(whole("typedef int T; void f(int T) { T * x; } T y;"),
+            "(decl typedef'typedef' type'int' id'T') (fndef type'void' (func id'f' (params lparen'(' (param type'int' id'T'))) "
+            "(block (stmt (bin id'T' op'*' id'x')))) (decl (tname id'T') id'y')");
+  EXPECT_EQ(whole("typedef int T; int *f(int T) { T; }"),
+            "(decl typedef'typedef' type'int' id'T') (fndef type'int' (ptr star'*' (func id'f' (params lparen'(' (param type'int' id'T')))) "
+            "(block (stmt id'T')))");
+  EXPECT_EQ(whole("typedef int T; void g(void (*cb)(int T)) { T x; }"),
+            "(decl typedef'typedef' type'int' id'T') (fndef type'void' (func id'g' (params lparen'(' (param type'void' "
+            "(func (group lparen'(' (ptr star'*' id'cb')) (params lparen'(' (param type'int' id'T')))))) (block (decl (tname id'T') id'x')))");
+}
+
+// 6.7.5.3p11: in a parameter, a bracket and then a typedef name is a parameter list, not a declarator in
+// brackets; in a declaration the name is the declarator's.
+TEST(C99, ParameterListOrGroup) {
+  EXPECT_EQ(whole("typedef int T; void f(int (T));"),
+            "(decl typedef'typedef' type'int' id'T') (decl type'void' (func id'f' (params lparen'(' (param type'int' "
+            "(func (params lparen'(' (param (tname id'T'))))))))");
+  EXPECT_EQ(whole("void f(int (x));"), "(decl type'void' (func id'f' (params lparen'(' (param type'int' (group lparen'(' id'x')))))");
+  EXPECT_EQ(parse("typedef int T; { int (T); T; }"), "(decl typedef'typedef' type'int' id'T') (block (decl type'int' (group lparen'(' id'T')) (stmt id'T'))");
+}
+
+// What is no declaration is kept, in error nodes and leaves, and the translation unit goes on.
+TEST(C99, DeclarationErrors) {
+  EXPECT_EQ(whole("int x"), "(decl type'int' id'x' unclosed'')");
+  EXPECT_EQ(whole("int"), "(decl type'int' trunc'' unclosed'')");
+  EXPECT_EQ(whole("int x y;"), "(decl type'int' id'x' stray'y')");
+  EXPECT_EQ(whole("int (x;"), "(decl type'int' (group lparen'(' id'x' unclosed''))");
+  EXPECT_EQ(whole("int f(int a;"), "(decl type'int' (func id'f' (params lparen'(' (param type'int' id'a') unclosed'')))");
+  EXPECT_EQ(whole("int a[3;"), "(decl type'int' (array id'a' (bounds num'3' unclosed'')))");
+  EXPECT_EQ(whole(") int x;"), "stray')' (decl type'int' id'x')");
+  EXPECT_EQ(whole("x;"), "(err (decl id'x'))");
+  EXPECT_EQ(whole("int x }"), "(decl type'int' id'x' unclosed'') stray'}'");
+  EXPECT_EQ(parse("int x"), "(decl type'int' id'x' unclosed'')");
+  EXPECT_EQ(whole("void f(void) { a;"), "(fndef type'void' (func id'f' (params lparen'(' (param type'void'))) (block (stmt id'a') unclosed''))");
 }
 
 }  // namespace

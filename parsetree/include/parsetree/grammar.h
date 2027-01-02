@@ -1036,14 +1036,27 @@ constexpr ByteSet first_bytes(const M& m, const StateEntry& st, std::uint32_t o)
   return f;
 }
 
-// Whether a match state's keys are all one byte, none of them in its boundary: its no_match then says the
-// next byte starts no key.
+// The bytes a match state's no_match says the next byte is not: each byte that is a whole key, unless a key
+// that begins with it ends in the boundary. The walk takes the longest key and refuses only that one at the
+// boundary, so at such a byte it always takes a key.
 template <class M>
-constexpr bool single_bytes(const M& m, const StateEntry& st) {
+constexpr ByteSet sure_bytes(const M& m, const StateEntry& st) {
+  auto cased = [&](unsigned char b) {
+    ByteSet c;
+    c.add(b);
+    if (st.fold && b >= 'A' && b <= 'Z') c.add(static_cast<unsigned char>(b + ('a' - 'A')));
+    if (st.fold && b >= 'a' && b <= 'z') c.add(static_cast<unsigned char>(b - ('a' - 'A')));
+    return c;
+  };
+  ByteSet sure;
   for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
-    if (m.keys[k].length != 1) return false;
+    if (m.keys[k].length == 1) sure = sure | cased(static_cast<unsigned char>(m.chars[m.keys[k].offset]));
   }
-  return meet(first_bytes(m, st, none), st.set).empty();
+  for (std::uint32_t k = st.keys; k < st.keys + st.key_count; ++k) {
+    const auto last = static_cast<unsigned char>(m.chars[m.keys[k].offset + m.keys[k].length - 1]);
+    if (!meet(cased(last), st.set).empty()) sure = sure - cased(static_cast<unsigned char>(m.chars[m.keys[k].offset]));
+  }
+  return sure;
 }
 
 // Whether outcome o of st can happen with a ahead of the cursor, a taken after the state's skip, and if so
@@ -1060,7 +1073,7 @@ constexpr bool step(const M& m, const StateEntry& st, std::uint32_t o, const Ahe
         return true;
       }
       if (o == keys) {
-        const ByteSet rest = single_bytes(m, st) ? a.next - first_bytes(m, st, none) : a.next;
+        const ByteSet rest = a.next - sure_bytes(m, st);
         if (rest.empty()) return false;
         after = Ahead{rest, false};
         return true;

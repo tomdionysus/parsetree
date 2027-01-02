@@ -11,6 +11,12 @@ guides, and the writer's timebox. JSON against RapidJSON (laptop, MB/s, parse /
 tree / write): 254 / 230 / 78-89 against 346 / 262 / 307. The target (decision
 42) is not met; speed work waits for the plugins (decision 44).
 
+**Now (2027-01-02): C99 step 1b**, braced initialisers and designations; step
+1a (declarations, declarators, function definitions, blocks) is done and
+pushed. Nobody waits on anything; the maintainer has two discussions open
+(parsers on parsers, tree-sitter) and has not yet read the design as decisions
+51 to 55 changed it.
+
 **In progress: the C99 plugin**, the hard slice first (the typedef ambiguity, declarators,
 precedence). It needs the rest of the design's instruction set (sections 3, 4,
 5, 6 and 9); steps 1 to 4 below are built. In order, each with its tests from the
@@ -62,12 +68,11 @@ replaying it (section 7):
      shape is pushed and tested).
    **The design for declarations** (worked out 2027-01-02, nothing built, so
    not decisions; it replaces every earlier finding on them).
-   `ActionKind::declare_from` exists and was not yet looked at: see what it
-   is before writing the name states.
    - What the check knows of the bytes ahead (`grammar.h`, `Ahead` and
      `step`, read 2027-01-02): after a key of a `Match`, anything; after its
-     `no_match`, the same set as before, narrowed only when every key is one
-     byte and none is in the boundary; after a `Pattern` matches, its follow
+     `no_match`, the same set less each byte that is a whole key, unless a
+     key beginning with it ends in the boundary (`sure_bytes`, since step 1a;
+     before, it narrowed only when every key was one byte); after a `Pattern` matches, its follow
      set; after its `no_match`, the set less its lone bytes; a `Take` of 0
      passes the set through; a `Span` leaves the complement of its set. So
      the `no_match` of a keyword `Match` is still weighed against every arm
@@ -153,27 +158,10 @@ replaying it (section 7):
      function body; (1b) braced initialisers and designations; (2) struct,
      union and enum specifiers; (3) type names, casts, `sizeof (type)`,
      compound literals; (4) statements; K&R declaration lists after that.
-   - **Where step 1a stands (2027-01-02): drafted, not applied, never
-     compiled.** The new states are in `build/scratch/c99_top.inc` (the
-     forward declarations, registers, keyword sets, the helper `declaring`,
-     and every state from `External` to `Stray`; it replaces `c99.h` from
-     `struct Statement;` up to the comment before `Operand`) and the state
-     list in `build/scratch/c99_grammar.inc`. `c99.h` itself is unchanged
-     (293 lines, 25 states). Also drafted: `c99_comment.inc` (the header
-     comment), `apply.py` (puts all of it into `c99.h`), and the tests in
-     `test_head.inc` (names, helpers `whole`, `parse`, `cut_off`) and
-     `test_tail.inc` (the declaration tests); the 17 expression tests still
-     have to be moved between them. Still to do: put them in, add the 22 kinds
-     after `unterminated` (declaration, function_definition,
-     compound_statement, storage_class, typedef_keyword, type_specifier,
-     type_qualifier, function_specifier, typedef_name, pointer, star,
-     array_declarator, bounds, function_declarator, parameters, parameter,
-     open_paren, group, ellipsis, comma, equals, init_declarator) with their
-     names, rewrite the header comment with the deviations, write the tests,
-     compile, and answer what the checks refuse. If the scratch is gone,
-     rebuild it from the points below.
-   - How the draft differs from the design above (where they differ, this
-     holds):
+   - **Step 1a is done** (2027-01-02; gates in `COMPLETED.md`). Next, step
+     1b: braced initialisers and designations (6.7.8), then step 2.
+   - How the built machine differs from the design above (where they
+     differ, this holds):
      - A statement or block item is a call that leaves one node: `Block`
        takes `}` or calls `Item`, resuming at `Block`. A declaration in a
        block runs in the item's frame and returns at its `;`. `StatementEnd`
