@@ -24,10 +24,54 @@ replaying it (section 7):
 4. Done: symbol tables (decision 52): `declare`, `lookup`, `scope_push` and
    `scope_pop` over `table(i)`, the table in `symbols.h`, the limit
    `Limits::symbols`.
-5. `retag(map)` if the declarators need it; the seek actions only if a C
-   construct is found that cannot be parsed without them.
-6. The C99 hard slice itself: preprocessed source, strict C99 (decision 21),
-   tests from the standard's Annex A grammar.
+5. Not needed for C99: `retag` changes kinds and not depth, and the C
+   ambiguities differ in depth. One seek question is open, below.
+6. **Next: the C99 hard slice itself**: preprocessed source, strict C99
+   (decision 21), tests from the standard's Annex A grammar. No code yet.
+   Findings so far (worked out, not yet built, so not decisions):
+   - The writer needs a name in the tree before a lookup decides, so a name's
+     leaf is emitted before the kind of the node around it is known. Nodes are
+     therefore named after the fact, with `wrap`.
+   - `wrap(kind, 0xFFFFFFFF)` wraps all the open node's children (the writer's
+     `holds` accepts it). A kind is always opened or always wrapped (the check
+     `kind_opened_and_wrapped`). So each ambiguous position starts a node of
+     its own, opened before the first token: `block_item`,
+     `external_declaration`, a parenthesised expression, `parameter`. Inside
+     it, `declaration_specifiers`, `declaration`, `function_definition` and
+     `type_name` are wraps of all; `typedef_name` is a wrap of 1 round the
+     identifier.
+   - Expressions: an operand Match (prefix operators, `(`, `sizeof`), a
+     pattern for an identifier, a postfix loop, an Infix of the one operator
+     `?`, then the Infix of the binary operators (assignment right, comma
+     lowest). A unary or cast operand is called with `frame(0)` above every
+     operator; a frame register says "under sizeof" (no cast operand follows a
+     parenthesised type there). Where the first identifier is already read
+     (a block item, after `(`), the expression is entered at the postfix loop
+     by a call that sets the frame.
+   - Declarations: table 0, tag 1 a typedef name, tag 2 an ordinary name (it
+     hides an outer typedef); a frame register "a type specifier was seen"
+     makes a later identifier the declarator. The name is declared at its
+     identifier, earlier than 6.2.1p7 says (after its declarator): a deviation
+     to state. A function definition's parameters: leave their scope open when
+     `{` follows the `)`.
+   - **Open question.** `(` at the start of a direct declarator in a parameter
+     or a type name, then an identifier: a typedef name makes it a parameter
+     list (6.7.5.3p11), any other name a parenthesised declarator. The two
+     differ in depth by three nodes, and `wrap` with constant counts builds it
+     only with nested oddities. Choices: a `wrap` whose count is a register,
+     with an `add` action (small, general, and makes the engine able to build
+     any node bottom-up); `mark`/`rewind` (designed, but the writer cannot
+     replay a lookup of text that was rewound); or take it as a parenthesised
+     declarator always and state the deviation (the construct is rare). Not
+     decided; build the rest first, then decide or ask.
+
+**Also in hand, from the maintainer (2027-01-02):** "Talk to Argus and get a
+list of all languages and formats it handles. Put them all in the roadmap where
+they don't exist." Asked the Argus session by message; its answer is awaited.
+Its find tool names c, cpp, javascript, typescript, tsx, rust, python, shell,
+markdown, cmake and yaml. When the list comes: add each one the roadmap lacks
+(the design's section 12 and 13, this file's "Next", the README if it lists
+formats), as planned and not built, after the present seven.
 
 Next, in order:
 1. The other plugins (decision 44): JavaScript, then YAML. Speed work waits.
@@ -40,8 +84,11 @@ Known gap: the writer writes a `take` leaf's text without checking its length
 against the count (design section 7 says it writes the count from the text).
 Nothing needs it until tree editing (decision 45), where it belongs.
 
-Nobody waits on this session. The maintainer has yet to read the design (step 1
-goes on meanwhile) and has set the speed target (decision 42). Argus
+The maintainer waits on the Argus list going into the roadmap (above). Symbol
+tables are pushed (0dd0706); its hosted CI run is not yet checked. The
+maintainer has yet to read the design, which decisions 51 and 52 have since
+changed (`lookup` is an action, not a state; the run-time table is a hash), and
+has set the speed target (decision 42). Argus
 0.2.0-rc.2 is connected and verified; a retest report was sent to its session.
 
 The engine's settled semantics and decision 36 are in the design, sections 3, 6
