@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 48.
+2027-01-02. The design is `TODO/2027-01-01-design.md`; the decisions below number 49.
 
 Done and pushed, with gates in `TODO/COMPLETED.md`: the engine, tree, writer,
 grammar builder, the compile-time checks (decisions 36 to 39, 46), the pattern
@@ -19,8 +19,7 @@ replaying it (section 7):
 1. Done: frame registers (decision 48). `frame(i)` names one, `reg(i)` a
    global one; the engine and the writer save the frame before a call's
    actions and restore it on `ret`, in the workspace's frame store.
-2. `compare`: a register against a register or a constant; outcomes `less`,
-   `equal`, `greater`; consumes nothing.
+2. Done: `compare` (decision 49), `compare(r, with, less/equal/greater)`.
 3. `wrap(kind, count)` in the events, the tree builder, the tree and the
    writer (section 6), then `infix`: an operator table with precedence and
    associativity against the frame's minimum; `taken`, `no_match` (section 5).
@@ -281,6 +280,17 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     block's indentation, is handed to the state called (design sections 3 and
     5) without an action of its own; saving after the actions would make the
     call's sets vanish on return and need a second action to pass a value.
+
+49. A `compare` state reads nothing and has no skip rule. The writer decides it
+    from the registers it replays, not from the events ahead, and keeps no
+    cached choice for it; so the reversibility check does not ask its outcomes
+    to differ by events. Every other check treats each of its outcomes as
+    possible, consuming nothing: a register-blind over-approximation, safe
+    because a state before it still needs outcomes whose events differ along
+    every path, compare outcomes included. The cost: a loop through compare
+    states that consumes nothing is refused even when the registers would end
+    it. Why: this is the design's section 7, and the YAML indentation it is for
+    (section 12) needs outcomes that send the same events.
 
 The header block, on every source file:
 

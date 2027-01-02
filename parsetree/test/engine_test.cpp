@@ -270,6 +270,90 @@ TEST(Registers, TheWriterReplaysThemToWriteTheSourceBack) {
   }
 }
 
+// Compare (the design, section 3): a register against a constant or a register, consuming nothing. Here
+// the separator after a number depends on it: ":" after a number under 5, "=" after any other.
+namespace compared {
+struct Num;
+struct Against;
+struct Colon;
+struct Equals;
+struct Num : Span {
+  static constexpr auto rule =
+      span(range('0', '9'), matched >> leaf(K::word) >> capture(reg(0)) >> go<Against>(), no_match >> leaf(K::cut) >> stop(), end >> leaf(K::cut) >> stop());
+};
+struct Against : Compare {
+  static constexpr auto rule = compare(reg(0), 5u, less >> go<Colon>(), equal >> go<Equals>(), greater >> go<Equals>());
+};
+struct Colon : Match {
+  static constexpr auto rule = match(on(":") >> go<Num>(), no_match >> leaf(K::missing) >> stop(), end >> leaf(K::missing) >> stop());
+};
+struct Equals : Match {
+  static constexpr auto rule = match(on("=") >> go<Num>(), no_match >> leaf(K::missing) >> stop(), end >> leaf(K::missing) >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Num, Against, Colon, Equals>();
+}  // namespace compared
+
+// The same, with the second of two numbers as what the first is compared with; each outcome leaves an
+// empty leaf of its own kind.
+namespace two {
+struct First;
+struct Comma;
+struct Second;
+struct Order;
+struct First : Span {
+  static constexpr auto rule =
+      span(range('0', '9'), matched >> leaf(K::word) >> capture(reg(0)) >> go<Comma>(), no_match >> leaf(K::cut) >> stop(), end >> leaf(K::cut) >> stop());
+};
+struct Comma : Match {
+  static constexpr auto rule = match(on(",") >> go<Second>(), no_match >> leaf(K::missing) >> stop(), end >> leaf(K::missing) >> stop());
+};
+struct Second : Span {
+  static constexpr auto rule =
+      span(range('0', '9'), matched >> leaf(K::word) >> capture(reg(1)) >> go<Order>(), no_match >> leaf(K::cut) >> stop(), end >> leaf(K::cut) >> stop());
+};
+struct Order : Compare {
+  static constexpr auto rule = compare(reg(0), reg(1), less >> leaf(K::a) >> stop(), equal >> leaf(K::b) >> stop(), greater >> leaf(K::c) >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, First, Comma, Second, Order>();
+}  // namespace two
+
+template <const auto& G>
+std::string recorded(std::string_view input) {
+  Workspace ws;
+  Recorder r;
+  EXPECT_TRUE(parse<G>(input, ws, r).completed());
+  return r.out;
+}
+
+TEST(Compare, ARegisterAgainstAConstant) {
+  EXPECT_EQ(recorded<compared::grammar>("4:5=6="), "leaf3[0,1) lit[1,2) leaf3[2,3) lit[3,4) leaf3[4,5) lit[5,6) leaf7[6,6) ");
+  EXPECT_EQ(recorded<compared::grammar>("4="), "leaf3[0,1) leaf6[1,1) ");
+  EXPECT_EQ(recorded<compared::grammar>("12:"), "leaf3[0,2) leaf6[2,2) ");
+}
+
+TEST(Compare, ARegisterAgainstARegister) {
+  EXPECT_EQ(recorded<two::grammar>("3,5"), "leaf3[0,1) lit[1,2) leaf3[2,3) leaf0[3,3) ");
+  EXPECT_EQ(recorded<two::grammar>("5,5"), "leaf3[0,1) lit[1,2) leaf3[2,3) leaf1[3,3) ");
+  EXPECT_EQ(recorded<two::grammar>("10,9"), "leaf3[0,2) lit[2,3) leaf3[3,4) leaf2[4,4) ");
+}
+
+TEST(Compare, TheWriterDecidesItFromTheRegistersItReplays) {
+  // The separators are in no leaf: only the replayed register says which to write.
+  for (const std::string_view input : {"4:5=6=", "0:9=4:", "", "3,5", "5,5", "10,9"}) {
+    Workspace ws;
+    Tree tree;
+    std::string out;
+    if (input.find(',') == std::string_view::npos) {
+      parse_tree<compared::grammar>(input, ws, tree);
+      EXPECT_TRUE(write<compared::grammar>(tree, ws, out)) << input;
+    } else {
+      parse_tree<two::grammar>(input, ws, tree);
+      EXPECT_TRUE(write<two::grammar>(tree, ws, out)) << input;
+    }
+    EXPECT_EQ(out, input);
+  }
+}
+
 TEST(Limits, TheReturnDepthStopsTheParseAndSaysWhere) {
   Result res;
   Limits limits;

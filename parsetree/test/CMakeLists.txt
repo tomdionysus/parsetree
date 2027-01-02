@@ -20,8 +20,8 @@ target_compile_definitions(parsetree_tests PRIVATE PARSETREE_SOURCE_DIR="${PROJE
 # fault, and must not build, with the fault its first line expects in the compiler's output (a check's call,
 # with its opening parenthesis, so the source's own file name cannot match it); builds.cpp is
 # the control and must build. They run when the build is configured, and a failure stops the configure.
-set(parsetree_compile_fail builds close_with_nothing_open kind_without_a_name no_name_table no_progress not_total state_not_reached
-                           text_not_in_the_tree writer_cannot_tell_apart)
+set(parsetree_compile_fail builds close_with_nothing_open kind_without_a_name no_name_table no_progress no_progress_compare not_total
+                           state_not_reached text_not_in_the_tree writer_cannot_tell_apart)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 foreach(fault IN LISTS parsetree_compile_fail)
   set(source ${CMAKE_CURRENT_SOURCE_DIR}/compile_fail/${fault}.cpp)

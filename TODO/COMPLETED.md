@@ -200,3 +200,14 @@ call's set reaches the callee, a return restores the caller's frame, a global
 register keeps its value, a callee starts with its caller's frame, and the
 writer round trips each.
 Gates: 67/67 tests; format check; package check.
+
+## C99 engine step 2: compare (decision 49)
+
+`Compare` and `compare(r, with, arms...)` in `grammar.h`, with the outcomes
+`less`, `equal` and `greater`; `run_compare` in the engine; the writer decides
+it from the replayed registers. Tests from the design, sections 3 and 7: a
+register against a constant and against a register, and a round trip where
+only the register says which separator to write. A new compile-fail case,
+`no_progress_compare.cpp`, a compare loop that consumes nothing.
+Gates: 70/70 tests; the compile-time checks reject each of 9 faults; format
+check; package check.

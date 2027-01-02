@@ -40,7 +40,7 @@ void configuration_error(const char* reason);
 template <class Kind>
 struct KindNames;
 
-enum class StateKind : std::uint8_t { match, until, span, pattern, take };
+enum class StateKind : std::uint8_t { match, until, span, pattern, take, compare };
 enum class MoveKind : std::uint8_t { go, call, ret, stop };
 enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length };
 
@@ -134,7 +134,7 @@ template <>
 struct IsMove<Stop> : std::true_type {};
 
 // The outcome a transition is for.
-enum class Tag : std::uint8_t { key, no_match, end, matched, done };
+enum class Tag : std::uint8_t { key, no_match, end, matched, done, less, equal, greater };
 
 template <std::size_t NK>
 struct Outcome {
@@ -152,6 +152,10 @@ inline constexpr Outcome<0> no_match{Tag::no_match, {}};
 inline constexpr Outcome<0> end{Tag::end, {}};
 inline constexpr Outcome<0> matched{Tag::matched, {}};
 inline constexpr Outcome<0> done{Tag::done, {}};
+// A compare state's outcomes: its register less than, equal to, or greater than what it is compared with.
+inline constexpr Outcome<0> less{Tag::less, {}};
+inline constexpr Outcome<0> equal{Tag::equal, {}};
+inline constexpr Outcome<0> greater{Tag::greater, {}};
 
 // An outcome with its actions and, once complete, its move.
 template <std::size_t NK, std::size_t NA, class M>
@@ -182,7 +186,8 @@ constexpr Arm<NK, NA, M> operator>>(const Arm<NK, NA, void>& arm, M) {
   return Arm<NK, NA, M>{arm.outcome, arm.actions};
 }
 
-// How many bytes a take state consumes: a constant, or a register's value.
+// How many bytes a take state consumes, or what a compare state compares with: a constant, or a register's
+// value.
 struct Count {
   std::uint32_t value = 0;
   std::uint32_t reg = none;
@@ -195,6 +200,7 @@ struct Rule {
   ByteSet set{};
   Count count{0u};
   std::tuple<Arms...> arms;
+  std::uint32_t reg = none;  // a compare state's register
 };
 
 template <class... Arms>
@@ -212,6 +218,12 @@ constexpr Rule<StateKind::span, Arms...> span(const ByteSet& bytes, const Arms&.
 template <class... Arms>
 constexpr Rule<StateKind::take, Arms...> take(Count count, const Arms&... arms) {
   return {{}, count, {arms...}};
+}
+
+// Compares register r with a constant or a register, as unsigned numbers; consumes nothing.
+template <class... Arms>
+constexpr Rule<StateKind::compare, Arms...> compare(Reg r, Count with, const Arms&... arms) {
+  return {{}, with, {arms...}, r.index};
 }
 
 template <std::size_t NP, class... Arms>
@@ -279,6 +291,10 @@ struct Pattern : State {
 struct Take : State {
   static constexpr StateKind kind = StateKind::take;
 };
+// Reads nothing, so it has no skip rule.
+struct Compare : State {
+  static constexpr StateKind kind = StateKind::compare;
+};
 
 // ---------------------------------------------------------------------------------------------------
 // The machine: what grammar<>() derives from a plugin's states.
@@ -339,6 +355,7 @@ struct StateEntry {
   std::uint32_t min = 0;
   std::uint32_t count = 0;
   std::uint32_t count_reg = none;
+  std::uint32_t compare_reg = none;  // compare: the register compared with count or count_reg
   // Pattern: its tables from patterns[pattern], its byte classes and DFA states; the bytes that match by
   // themselves; and the bytes that may follow a match.
   std::uint32_t pattern = none;
@@ -419,6 +436,8 @@ constexpr std::uint32_t fixed_outcomes(StateKind k) {
       return 3;  // matched, no_match, end
     case StateKind::take:
       return 2;  // done, end
+    case StateKind::compare:
+      return 3;  // less, equal, greater
   }
   return 0;
 }
@@ -510,6 +529,11 @@ constexpr std::uint32_t outcome_index(StateKind kind, Tag tag, std::uint32_t key
     case StateKind::take:
       if (tag == Tag::done) return 0;
       if (tag == Tag::end) return 1;
+      break;
+    case StateKind::compare:
+      if (tag == Tag::less) return 0;
+      if (tag == Tag::equal) return 1;
+      if (tag == Tag::greater) return 2;
       break;
   }
   configuration_error("an outcome this kind of state does not have");
@@ -720,10 +744,17 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
       if (d.accept[q]) st.lone.add(static_cast<unsigned char>(b));
     }
     st.follow = ~extends;
-  } else {
+  } else if constexpr (T::kind == StateKind::take) {
     st.count = S::rule.count.value;
     st.count_reg = S::rule.count.reg;
     note_register(m, st.count_reg);
+  } else {
+    static_assert(S::skip.empty(), "a compare state reads nothing, so it has no skip rule");
+    st.count = S::rule.count.value;
+    st.count_reg = S::rule.count.reg;
+    st.compare_reg = S::rule.reg;
+    note_register(m, st.count_reg);
+    note_register(m, st.compare_reg);
   }
 
   st.skip.space = S::skip.space;
@@ -962,6 +993,10 @@ constexpr bool step(const M& m, const StateEntry& st, std::uint32_t o, const Ahe
       after = at_end;
       return true;
     }
+    case StateKind::compare:
+      // The analysis does not know the registers, so each outcome may happen; none consumes anything.
+      after = a;
+      return true;
   }
   return false;
 }
@@ -1213,6 +1248,8 @@ constexpr bool text_kept(const M& m, const StateEntry& st, std::uint32_t o) {
       return o == 1 || t.leaf;
     case StateKind::take:
       return t.leaf || (o == 0 && st.count_reg == none && st.count == 0);
+    case StateKind::compare:
+      return true;
   }
   return false;
 }
@@ -1230,6 +1267,8 @@ constexpr bool consumes_nothing(const StateEntry& st, std::uint32_t o) {
       return o == 1;
     case StateKind::take:
       return o == 0 && st.count_reg == none && st.count == 0;
+    case StateKind::compare:
+      return true;
   }
   return false;
 }
@@ -1268,6 +1307,8 @@ constexpr void check_reversible(const M& m, const Flow<M>& f, std::uint32_t s) {
       if (!text_kept(m, st, o)) text_not_in_the_tree(s, o);
       events[o] = first_events(m, f, s, o, ao, o != fallback);
     }
+    // The writer decides a compare state from the registers it replays, not from the events ahead.
+    if (st.kind == StateKind::compare) return;
     for (std::uint32_t o = 0; o < st.outcome_count; ++o) {
       for (std::uint32_t p = o + 1; p < st.outcome_count && possible[o]; ++p) {
         if (possible[p] && events[o].meets(events[p]) && !one_choice(m, st, o, p)) writer_cannot_tell_apart(s, o, p);
@@ -1306,6 +1347,8 @@ constexpr bool may_stay(const StateEntry& st, std::uint32_t o, const Ahead& a) {
       return o == 0 ? st.min == 0 : o == 1 || a.end;
     case StateKind::take:
       return o == 0 ? st.count_reg != none || st.count == 0 : a.end;
+    case StateKind::compare:
+      return true;
   }
   return true;
 }

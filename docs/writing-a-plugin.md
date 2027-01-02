@@ -25,7 +25,7 @@ An arm's *actions* send events to the tree. Its *move* says where the parse goes
 next. Whitespace and comments go in a state's *skip*, and the parser reads them
 before the state's own work.
 
-### The five kinds of state
+### The six kinds of state
 
 | Kind | Reads | Outcomes, in this order |
 | --- | --- | --- |
@@ -34,6 +34,7 @@ before the state's own work.
 | `Span` | A run of bytes from one byte set | `matched`, `no_match`, `end` |
 | `Pattern` | The longest match of a pattern | `matched`, `no_match`, `end` |
 | `Take` | A fixed number of bytes, or the number in a register | `done`, `end` |
+| `Compare` | Nothing: it compares a register with a number or a register | `less`, `equal`, `greater` |
 
 What each outcome means:
 
@@ -69,6 +70,14 @@ What each outcome means:
 - `Take`:
   - `done` means the count was read.
   - `end` means the input ran out first.
+- `Compare`:
+  - `less`, `equal` or `greater` is the register's value against the other,
+    as unsigned numbers. Nothing is consumed, and the state's text is empty.
+  - It has no skip rule, since it reads nothing.
+  - The writer decides it as the parse did, from the registers it replays, so
+    its outcomes may lead to the same tree. The checks do not know the
+    registers: a loop through compare states that consumes nothing is
+    rejected even if the registers would end it.
 
 Every outcome needs exactly one arm, including outcomes that cannot happen at
 that point in the grammar. `stop()` is the usual arm for those.
@@ -93,6 +102,8 @@ Each kind has its own rule function:
 - `span(set, arms...)`
 - `take(count, arms...)`, where `count` is a number, `reg(i)` or `frame(i)`
 - `pattern(p, arms...)`
+- `compare(r, with, arms...)`, where `r` is a register and `with` a number or
+  a register
 
 ### Actions
 
@@ -231,6 +242,7 @@ above.
 | an empty key / a key given twice in one state / an empty terminator | What it says |
 | a comment with an empty opening or close | Both must be non-empty |
 | a register number over 255 | Registers are 0 to 255, of each sort |
+| a compare state reads nothing, so it has no skip rule | Put the skip on the state before it |
 | a node kind outside 0 to 0xFFFE / an open or leaf names a kind the plugin's name table does not have | The enum and `KindNames` must agree |
 | a pattern with an empty byte set / a pattern whose DFA has more than 65534 states | Simplify the pattern |
 | a state the parse can never enter | Remove it, or reach it |
@@ -268,6 +280,9 @@ tree's events instead of bytes. That works only when two things are true:
    - Let the byte be trivia, as `Line`'s skip takes the line end.
    - Send a different event, such as a leaf of another kind.
    - Make the outcome impossible, as `min = 0` does.
+
+   A `Compare` state is the exception: the writer decides it from the
+   registers, as the parse did, so its outcomes need not differ by events.
 
 ## Testing a plugin
 

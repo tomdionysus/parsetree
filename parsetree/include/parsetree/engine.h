@@ -94,8 +94,10 @@ class Engine {
       o = run_span<S>(c);
     } else if constexpr (st.kind == StateKind::pattern) {
       o = run_pattern<S>(c);
-    } else {
+    } else if constexpr (st.kind == StateKind::take) {
       o = run_take<S>(c);
+    } else {
+      o = run_compare<S>(c);
     }
     return dispatch<G.states[S].outcomes>(c, o, std::make_index_sequence<G.states[S].outcome_count>{});
   }
@@ -248,6 +250,17 @@ class Engine {
     }
     c.te = c.cur = c.size;
     return 1;
+  }
+
+  // less, equal or greater: the register against the constant or the other register. Its text is empty.
+  template <std::uint32_t S>
+  static std::uint32_t run_compare(Ctx& c) {
+    constexpr const StateEntry& st = G.states[S];
+    std::uint64_t with = st.count;
+    if constexpr (st.count_reg != none) with = slot<st.count_reg>(c);
+    const std::uint64_t v = slot<st.compare_reg>(c);
+    c.tb = c.te = c.cur;
+    return v < with ? 0 : v == with ? 1 : 2;
   }
 
   static bool full(Ctx& c) {

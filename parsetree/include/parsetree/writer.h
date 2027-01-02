@@ -151,7 +151,13 @@ class Writer {
       const Event e = events.peek();
       std::uint32_t o = none;
       const std::uint32_t top = depth == 0 ? none : returns[depth - 1];
-      if (const Choice* c = choices.find(s, here, e, top)) {
+      if (st.kind == StateKind::compare) {
+        // Decided as the parse decided it, from the registers replayed so far.
+        const std::uint64_t v = slot(st.compare_reg);
+        const std::uint64_t with = st.count_reg != none ? slot(st.count_reg) : st.count;
+        o = v < with ? 0 : v == with ? 1 : 2;
+        ahead = here;
+      } else if (const Choice* c = choices.find(s, here, e, top)) {
         o = c->outcome;
         ahead = c->after;
       } else {
@@ -247,7 +253,7 @@ class Writer {
   }
 
  private:
-  static constexpr std::uint32_t fixed(StateKind k) { return k == StateKind::until ? 1 : 2 + (k == StateKind::span || k == StateKind::pattern ? 1 : 0); }
+  static constexpr std::uint32_t fixed(StateKind k) { return detail::fixed_outcomes(k); }
 
   static constexpr std::uint32_t no_match_of(const StateEntry& st) { return detail::no_match_outcome<M>(st); }
 
