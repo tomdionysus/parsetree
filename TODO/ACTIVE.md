@@ -11,11 +11,12 @@ guides, and the writer's timebox. JSON against RapidJSON (laptop, MB/s, parse /
 tree / write): 254 / 230 / 78-89 against 346 / 262 / 307. The target (decision
 42) is not met; speed work waits for the plugins (decision 44).
 
-**Now (2027-01-02): C99 step 1b**, braced initialisers and designations; step
-1a (declarations, declarators, function definitions, blocks) is done and
-pushed. Nobody waits on anything; the maintainer has two discussions open
-(parsers on parsers, tree-sitter) and has not yet read the design as decisions
-51 to 55 changed it.
+**Now (2027-01-02): C99 step 2**, struct, union and enum specifiers; steps 1a
+and 1b (declarations, declarators, function definitions, blocks, braced
+initialisers and designations) are done and pushed. Open in step 2: how member
+names stay out of the symbol table. Nobody waits on anything; the maintainer
+has two discussions open (parsers on parsers, tree-sitter) and has not yet read
+the design as decisions 51 to 55 changed it.
 
 **In progress: the C99 plugin**, the hard slice first (the typedef ambiguity, declarators,
 precedence). It needs the rest of the design's instruction set (sections 3, 4,
@@ -158,8 +159,8 @@ replaying it (section 7):
      function body; (1b) braced initialisers and designations; (2) struct,
      union and enum specifiers; (3) type names, casts, `sizeof (type)`,
      compound literals; (4) statements; K&R declaration lists after that.
-   - **Step 1a is done** (2027-01-02; gates in `COMPLETED.md`). Next, step
-     1b: braced initialisers and designations (6.7.8), then step 2.
+   - **Steps 1a and 1b are done** (2027-01-02; gates in `COMPLETED.md`).
+     Next, step 2: struct, union and enum specifiers.
    - How the built machine differs from the design above (where they
      differ, this holds):
      - A statement or block item is a call that leaves one node: `Block`

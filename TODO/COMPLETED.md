@@ -380,3 +380,23 @@ deviations are in the header comment of `c99.h`. 73 states, 56 kinds.
   configure rejects each of 13 compile-fail faults; `tools/ci.sh check` (39
   files, 38 formatted); `tools/ci.sh package`. GCC and the sanitizers: the hosted
   CI, after the push.
+- The hosted CI passed on 83cff75, all nine jobs.
+
+## C99 step 1b: braced initialisers and designations (2027-01-02)
+
+6.7.8: an initialiser is an assignment-expression or a braced `initializer_list`
+of elements with `comma` leaves between, a trailing one included; an empty list
+is an `error` node round it. A `designation` (subscripts holding a
+conditional-expression, accessor and name pairs, the equals sign) stands before
+the element it designates, as the standard's grammar has it. A point before a
+digit begins a constant, not a designator (a boundary on the list states).
+Errors: a stray after an element joins it in an `error` node; a list cut off at
+a semicolon or the end of input ends with `unclosed`; a missing equals sign is
+`missing`. Nine states, two kinds (82 states, 58 kinds); no engine change.
+
+- Tests: 3 added (`BracedInitialisers`, `Designations`, `InitialiserErrors`),
+  from EXAMPLES 2, 3, 4, 10, 11 and 12 of 6.7.8 (struct types replaced by
+  names, structs being step 2), expected trees written before the first run;
+  all passed on the first run.
+- Gates, on the laptop, Clang: `./build/parsetree_tests` 148 of 148;
+  `tools/ci.sh check` (40 files, 39 formatted); `tools/ci.sh package`.

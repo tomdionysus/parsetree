@@ -9,7 +9,7 @@
 
 // C99 (ISO/IEC 9899:1999), preprocessed source, as a parsetree grammar. This is the hard slice, in progress:
 // so far a translation unit of declarations and function definitions (Annex A.2.2 and A.2.4) without
-// struct, union and enum specifiers and without braced initialisers, compound statements of declarations
+// struct, union and enum specifiers, compound statements of declarations
 // and expression statements, and expressions (A.2.1) without casts, sizeof of a type name and compound
 // literals. Nothing here is complete C.
 //
@@ -19,7 +19,10 @@
 // stands before the bracket, then the bounds or the parameters; a group holds its opening bracket and the
 // declarator inside. An abstract declarator is the same without the name, and an empty one is absent. An
 // initialised declarator is an init_declarator of the declarator, the equals sign and the initialiser. A
-// function definition has the children of a declaration, then the compound statement.
+// braced initialiser is an initializer_list holding its elements with comma leaves between, a trailing
+// comma included, and an empty one is an error node round it. A designation stands before the element
+// it designates and holds its designators, each a subscript or an accessor leaf and a name, and the
+// equals sign. A function definition has the children of a declaration, then the compound statement.
 //
 // Names are kept in symbol table 0: tag 1 a typedef name, tag 2 any other. A name is looked up where the
 // grammar cannot tell a typedef name from another identifier: at the start of an external declaration, a
@@ -112,13 +115,15 @@ enum class Kind : std::uint16_t {
   comma,
   equals,
   init_declarator,
+  initializer_list,
+  designation,
 };
 
 }  // namespace parsetree::plugins::c99
 
 template <>
 struct parsetree::KindNames<parsetree::plugins::c99::Kind> {
-  static constexpr std::array<std::string_view, 56> names{"identifier",
+  static constexpr std::array<std::string_view, 58> names{"identifier",
                                                           "constant",
                                                           "prefix_operator",
                                                           "postfix_operator",
@@ -173,7 +178,9 @@ struct parsetree::KindNames<parsetree::plugins::c99::Kind> {
                                                           "ellipsis",
                                                           "comma",
                                                           "equals",
-                                                          "init_declarator"};
+                                                          "init_declarator",
+                                                          "initializer_list",
+                                                          "designation"};
 };
 
 namespace parsetree::plugins::c99 {
@@ -222,6 +229,15 @@ struct DeclarationEnd;
 struct DeclarationStray;
 struct NextDeclarator;
 struct Initialised;
+struct Initialiser;
+struct ListStart;
+struct ListItem;
+struct ListNext;
+struct ListStray;
+struct Designators;
+struct DesignatorClose;
+struct DesignatorName;
+struct Element;
 struct PointerTail;
 struct PointerName;
 struct PointerEnd;
@@ -282,7 +298,8 @@ struct CharacterBad;
 // parameter list being read; whether a type specifier has been seen; the tag a declared name gets, 1
 // under typedef and 2 otherwise; 0 in a declaration and 2 in a parameter, where a declarator may be
 // abstract; whether the parameter list being read leaves its scope at its closing bracket; and 1 in an
-// external declaration outside every parameter list and body.
+// external declaration outside every parameter list and body; and the children of the designation being
+// read.
 inline constexpr Reg in_pointer = frame(2);
 inline constexpr Reg core = frame(3);
 inline constexpr Reg children = frame(4);
@@ -292,6 +309,7 @@ inline constexpr Reg tag = frame(7);
 inline constexpr Reg abstract = frame(8);
 inline constexpr Reg pops = frame(9);
 inline constexpr Reg outermost = frame(10);
+inline constexpr Reg designators = frame(11);
 // Global: what the last lookup found; whether the declarator so far is a bare name; and whether a
 // parameter list's scope was left open for a function body that may follow.
 inline constexpr Reg found = reg(0);
@@ -407,13 +425,12 @@ struct Body : Match {
 struct Defined : Take {
   static constexpr auto rule = take(0u, done >> add(children, 1) >> wrap(Kind::function_definition, children) >> ret(), end >> stop());
 };
-// 6.7, what follows a declarator: the end of the declaration, another declarator, or an initialiser
-// (6.7.8), here an assignment-expression.
+// 6.7, what follows a declarator: the end of the declaration, another declarator, or an initialiser.
 struct DeclarationEnd : Match {
   static constexpr auto skip = space;
-  static constexpr auto rule = match(
-      on(";") >> wrap(Kind::declaration, children) >> ret(), on(",") >> leaf(Kind::comma) >> add(children, 1) >> go<NextDeclarator>(),
-      on("=") >> leaf(Kind::equals) >> set(frame(0), 2) >> call<Operand, Initialised>(), no_match >> go<DeclarationStray>(), end >> go<DeclarationStray>());
+  static constexpr auto rule =
+      match(on(";") >> wrap(Kind::declaration, children) >> ret(), on(",") >> leaf(Kind::comma) >> add(children, 1) >> go<NextDeclarator>(),
+            on("=") >> leaf(Kind::equals) >> go<Initialiser>(), no_match >> go<DeclarationStray>(), end >> go<DeclarationStray>());
 };
 // What no declaration could take, up to a semicolon, a brace or whitespace. Before a brace or the end of
 // input the declaration ends without its semicolon.
@@ -431,6 +448,72 @@ struct NextDeclarator : Match {
 };
 struct Initialised : Take {
   static constexpr auto rule = take(0u, done >> wrap(Kind::init_declarator, 3) >> go<DeclarationEnd>(), end >> stop());
+};
+
+// 6.7.8, initializer: an assignment-expression, or a braced list read by a call that leaves one node.
+struct Initialiser : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on("{") >> open(Kind::initializer_list) >> set(designators, 0) >> call<ListStart, Initialised>(),
+                                     no_match >> set(frame(0), 2) >> call<Operand, Initialised>(), end >> set(frame(0), 2) >> call<Operand, Initialised>());
+};
+// 6.7.8, initializer-list, at its start and after each comma: a designation, an initialiser, or the
+// closing brace, which at the start leaves an empty list, an error. A point before a digit begins a
+// constant, not a designator.
+struct ListStart : Match {
+  static constexpr auto skip = space;
+  static constexpr ByteSet boundary = bytes(".") | digit;
+  static constexpr auto rule =
+      match(on("}") >> close() >> wrap(Kind::error, 1) >> ret(), on("{") >> open(Kind::initializer_list) >> set(designators, 0) >> call<ListStart, ListNext>(),
+            on("[") >> open(Kind::subscript) >> set(frame(0), 3) >> call<Operand, DesignatorClose>(),
+            on(".") >> leaf(Kind::accessor) >> add(designators, 1) >> go<DesignatorName>(), no_match >> set(frame(0), 2) >> call<Operand, ListNext>(),
+            end >> leaf(Kind::unclosed) >> close() >> ret());
+};
+struct ListItem : Match {
+  static constexpr auto skip = space;
+  static constexpr ByteSet boundary = bytes(".") | digit;
+  static constexpr auto rule = match(on("}") >> close() >> ret(), on("{") >> open(Kind::initializer_list) >> set(designators, 0) >> call<ListStart, ListNext>(),
+                                     on("[") >> open(Kind::subscript) >> set(frame(0), 3) >> call<Operand, DesignatorClose>(),
+                                     on(".") >> leaf(Kind::accessor) >> add(designators, 1) >> go<DesignatorName>(),
+                                     no_match >> set(frame(0), 2) >> call<Operand, ListNext>(), end >> leaf(Kind::unclosed) >> close() >> ret());
+};
+struct ListNext : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on(",") >> leaf(Kind::comma) >> set(designators, 0) >> go<ListItem>(), on("}") >> close() >> ret(),
+                                     no_match >> go<ListStray>(), end >> go<ListStray>());
+};
+// What no element could take, up to a comma, a semicolon, a closing brace or whitespace, joined to the
+// element before it. Before a semicolon or the end of input the list ends without its brace.
+struct ListStray : Span {
+  static constexpr auto rule = span(~bytes(",;} \t\n\r\f\v"), matched >> leaf(Kind::stray) >> wrap(Kind::error, 2) >> go<ListNext>(),
+                                    no_match >> leaf(Kind::unclosed) >> close() >> ret(), end >> leaf(Kind::unclosed) >> close() >> ret());
+};
+// 6.7.8, designation: designators, then the equals sign, with the element after it.
+struct Designators : Match {
+  static constexpr auto skip = space;
+  static constexpr ByteSet boundary = bytes(".") | digit;
+  static constexpr auto rule = match(on("[") >> open(Kind::subscript) >> set(frame(0), 3) >> call<Operand, DesignatorClose>(),
+                                     on(".") >> leaf(Kind::accessor) >> add(designators, 1) >> go<DesignatorName>(),
+                                     on("=") >> leaf(Kind::equals) >> add(designators, 1) >> wrap(Kind::designation, designators) >> go<Element>(),
+                                     no_match >> leaf(Kind::missing) >> add(designators, 1) >> wrap(Kind::designation, designators) >> go<Element>(),
+                                     end >> leaf(Kind::missing) >> add(designators, 1) >> wrap(Kind::designation, designators) >> go<Element>());
+};
+// A subscript designator's constant-expression is a conditional-expression.
+struct DesignatorClose : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on("]") >> close() >> add(designators, 1) >> go<Designators>(),
+                                     no_match >> leaf(Kind::unclosed) >> close() >> add(designators, 1) >> go<Designators>(),
+                                     end >> leaf(Kind::unclosed) >> close() >> add(designators, 1) >> go<Designators>());
+};
+struct DesignatorName : Pattern {
+  static constexpr auto skip = space;
+  static constexpr auto rule = pattern(name, matched >> leaf(Kind::identifier) >> add(designators, 1) >> go<Designators>(),
+                                       no_match >> leaf(Kind::missing_name) >> add(designators, 1) >> go<Designators>(),
+                                       end >> leaf(Kind::truncated) >> add(designators, 1) >> go<Designators>());
+};
+struct Element : Match {
+  static constexpr auto skip = space;
+  static constexpr auto rule = match(on("{") >> open(Kind::initializer_list) >> set(designators, 0) >> call<ListStart, ListNext>(),
+                                     no_match >> set(frame(0), 2) >> call<Operand, ListNext>(), end >> set(frame(0), 2) >> call<Operand, ListNext>());
 };
 
 // 6.7.5.1, a pointer after its star: its qualifiers, then what it points at, which may be absent.
@@ -790,16 +873,19 @@ struct Joined : Take {
 
 }  // namespace states
 
-inline constexpr auto grammar = parsetree::grammar<
-    Kind, states::External, states::ExternalName, states::ExternalIs, states::Unspecified, states::ExternalBad, states::ExternalStray, states::Specifiers,
-    states::SpecifiersWhich, states::MaybeType, states::IsType, states::DeclaratorName, states::AfterDeclarator, states::DeclaratorDone, states::Deferred,
-    states::Body, states::Defined, states::DeclarationEnd, states::DeclarationStray, states::NextDeclarator, states::Initialised, states::PointerTail,
-    states::PointerName, states::PointerEnd, states::GroupStart, states::GroupWhich, states::GroupName, states::GroupMaybeType, states::GroupIsType,
-    states::GroupClose, states::Suffix, states::ArrayStart, states::ArrayClose, states::ListKind, states::ListTop, states::ParameterFirst,
-    states::ParameterAfterComma, states::ParameterName, states::ParameterIs, states::ParameterNext, states::ParameterSeparator, states::ListEnd, states::Block,
-    states::Item, states::ItemParen, states::ItemPrefixed, states::ItemName, states::ItemIs, states::ItemConstant, states::ItemStray, states::StatementEnd,
-    states::Stray, states::Operand, states::Prefixed, states::ParenClose, states::Name, states::Constant, states::Postfix, states::SubscriptClose,
-    states::ArgumentFirst, states::ArgumentNext, states::Member, states::Question, states::Colon, states::Conditional, states::Binary, states::Joined,
-    states::String, states::StringClose, states::StringBad, states::StringNext, states::Character, states::CharacterClose, states::CharacterBad>();
+inline constexpr auto grammar =
+    parsetree::grammar<Kind, states::External, states::ExternalName, states::ExternalIs, states::Unspecified, states::ExternalBad, states::ExternalStray,
+                       states::Specifiers, states::SpecifiersWhich, states::MaybeType, states::IsType, states::DeclaratorName, states::AfterDeclarator,
+                       states::DeclaratorDone, states::Deferred, states::Body, states::Defined, states::DeclarationEnd, states::DeclarationStray,
+                       states::NextDeclarator, states::Initialised, states::Initialiser, states::ListStart, states::ListItem, states::ListNext,
+                       states::ListStray, states::Designators, states::DesignatorClose, states::DesignatorName, states::Element, states::PointerTail,
+                       states::PointerName, states::PointerEnd, states::GroupStart, states::GroupWhich, states::GroupName, states::GroupMaybeType,
+                       states::GroupIsType, states::GroupClose, states::Suffix, states::ArrayStart, states::ArrayClose, states::ListKind, states::ListTop,
+                       states::ParameterFirst, states::ParameterAfterComma, states::ParameterName, states::ParameterIs, states::ParameterNext,
+                       states::ParameterSeparator, states::ListEnd, states::Block, states::Item, states::ItemParen, states::ItemPrefixed, states::ItemName,
+                       states::ItemIs, states::ItemConstant, states::ItemStray, states::StatementEnd, states::Stray, states::Operand, states::Prefixed,
+                       states::ParenClose, states::Name, states::Constant, states::Postfix, states::SubscriptClose, states::ArgumentFirst, states::ArgumentNext,
+                       states::Member, states::Question, states::Colon, states::Conditional, states::Binary, states::Joined, states::String,
+                       states::StringClose, states::StringBad, states::StringNext, states::Character, states::CharacterClose, states::CharacterBad>();
 
 }  // namespace parsetree::plugins::c99

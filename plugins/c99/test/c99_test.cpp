@@ -24,11 +24,11 @@ namespace {
 using namespace parsetree;
 namespace c99 = parsetree::plugins::c99;
 
-constexpr std::array<const char*, 56> names = {
-    "id",     "num",  "pre",   "post",  "op",     "acc",    "q",      "paren",  "sub",      "args",    "unary",    "postfix", "index", "call",
-    "member", "bin",  "cond",  "stmt",  "err",    "miss",   "mname",  "mcolon", "unclosed", "stray",   "trunc",    "partial", "colon", "null",
-    "string", "char", "quote", "chars", "inval",  "unterm", "decl",   "fndef",  "block",    "storage", "typedef",  "type",    "qual",  "fnspec",
-    "tname",  "ptr",  "star",  "array", "bounds", "func",   "params", "param",  "lparen",   "group",   "ellipsis", "comma",   "eq",    "init"};
+constexpr std::array<const char*, 58> names = {
+    "id",    "num",    "pre",   "post",   "op",    "acc",    "q",      "paren",    "sub",     "args",  "unary",   "postfix", "index", "call",   "member",
+    "bin",   "cond",   "stmt",  "err",    "miss",  "mname",  "mcolon", "unclosed", "stray",   "trunc", "partial", "colon",   "null",  "string", "char",
+    "quote", "chars",  "inval", "unterm", "decl",  "fndef",  "block",  "storage",  "typedef", "type",  "qual",    "fnspec",  "tname", "ptr",    "star",
+    "array", "bounds", "func",  "params", "param", "lparen", "group",  "ellipsis", "comma",   "eq",    "init",    "ilist",   "desig"};
 
 void render(const Tree& tree, std::uint32_t n, std::string& out) {
   const Node& node = tree[n];
@@ -347,6 +347,48 @@ TEST(C99, Initialisers) {
   EXPECT_EQ(whole("int *p = &x;"), "(decl type'int' (init (ptr star'*' id'p') eq'=' (unary pre'&' id'x')))");
   EXPECT_EQ(whole("char s[] = \"ab\";"), "(decl type'char' (init (array id's' (bounds)) eq'=' (string quote'\"' chars'ab')))");
   EXPECT_EQ(whole("int x = a ? b : c;"), "(decl type'int' (init id'x' eq'=' (cond id'a' q'?' id'b' colon':' id'c')))");
+}
+
+// 6.7.8: a braced initialiser holds its initialisers, each an assignment-expression or a braced list,
+// with commas between and after the last (EXAMPLES 2, 3 and 4).
+TEST(C99, BracedInitialisers) {
+  EXPECT_EQ(whole("int x[] = { 1, 3, 5 };"), "(decl type'int' (init (array id'x' (bounds)) eq'=' (ilist num'1' comma',' num'3' comma',' num'5')))");
+  EXPECT_EQ(whole("int y[2][3] = { { 1, 3, 5 }, { 2, 4, 6 }, };"),
+            "(decl type'int' (init (array (array id'y' (bounds num'2')) (bounds num'3')) eq'=' (ilist (ilist num'1' comma',' num'3' comma',' num'5') comma',' "
+            "(ilist num'2' comma',' num'4' comma',' num'6') comma',')))");
+  EXPECT_EQ(whole("int z[4][3] = { { 1 }, { 2 }, { 3 }, { 4 } };"),
+            "(decl type'int' (init (array (array id'z' (bounds num'4')) (bounds num'3')) eq'=' (ilist (ilist num'1') comma',' (ilist num'2') comma',' "
+            "(ilist num'3') comma',' (ilist num'4'))))");
+  EXPECT_EQ(whole("int a[] = { x = 1, y };"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist (bin id'x' op'=' num'1') comma',' id'y')))");
+  EXPECT_EQ(whole("double d[] = { .5, 1. };"), "(decl type'double' (init (array id'd' (bounds)) eq'=' (ilist num'.5' comma',' num'1.')))");
+  EXPECT_EQ(parse("int a[] = { 1 }, b = 2;"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist num'1')) comma',' (init id'b' eq'=' num'2'))");
+}
+
+// 6.7.8: a designation, designators and an equals sign, stands before the initialiser it designates; a
+// subscript designator holds a constant-expression (EXAMPLES 10, 11 and 12).
+TEST(C99, Designations) {
+  EXPECT_EQ(whole("typedef int div_t; div_t answer = { .quot = 2, .rem = -1 };"),
+            "(decl typedef'typedef' type'int' id'div_t') (decl (tname id'div_t') (init id'answer' eq'=' (ilist (desig acc'.' id'quot' eq'=') num'2' comma',' "
+            "(desig acc'.' id'rem' eq'=') (unary pre'-' num'1'))))");
+  EXPECT_EQ(whole("int w[] = { [0].a = {1}, [1].a[0] = 2 };"),
+            "(decl type'int' (init (array id'w' (bounds)) eq'=' (ilist (desig (sub num'0') acc'.' id'a' eq'=') (ilist num'1') comma',' "
+            "(desig (sub num'1') acc'.' id'a' (sub num'0') eq'=') num'2')))");
+  EXPECT_EQ(whole("int a[MAX] = { 1, 3, 5, 7, 9, [MAX-5] = 8, 6, 4, 2, 0 };"),
+            "(decl type'int' (init (array id'a' (bounds id'MAX')) eq'=' (ilist num'1' comma',' num'3' comma',' num'5' comma',' num'7' comma',' num'9' "
+            "comma',' (desig (sub (bin id'MAX' op'-' num'5')) eq'=') num'8' comma',' num'6' comma',' num'4' comma',' num'2' comma',' num'0')))");
+  EXPECT_EQ(whole("int a[] = { [a ? 1 : 2] = 3 };"),
+            "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist (desig (sub (cond id'a' q'?' num'1' colon':' num'2')) eq'=') num'3')))");
+}
+
+// What 6.7.8 does not allow, in error nodes and missing leaves.
+TEST(C99, InitialiserErrors) {
+  EXPECT_EQ(whole("int a[] = {};"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (err (ilist))))");
+  EXPECT_EQ(whole("int a[] = { 1 2 };"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist (err num'1' stray'2'))))");
+  EXPECT_EQ(whole("int a[] = { 1;"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist num'1' unclosed'')))");
+  EXPECT_EQ(whole("int a[] = { .x 1 };"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist (desig acc'.' id'x' miss'') num'1')))");
+  EXPECT_EQ(whole("int a[] = { [0 = 1 };"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist (desig (sub num'0' unclosed'') eq'=') num'1')))");
+  EXPECT_EQ(whole("int a[] = {"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist unclosed'')) unclosed'')");
+  EXPECT_EQ(whole("int a[] = { 1,"), "(decl type'int' (init (array id'a' (bounds)) eq'=' (ilist num'1' comma',' unclosed'')) unclosed'')");
 }
 
 // 6.7.5.1: a pointer is a star, its qualifiers, and what it points at.
