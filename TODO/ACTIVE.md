@@ -2,7 +2,7 @@
 
 ## Resume here
 
-2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 46.
+2027-01-01. The design is `TODO/2027-01-01-design.md`; the decisions below number 47.
 
 **In progress: step 1**, the engine, the tree, the writer and JSON, on the
 maintainer's go (decision 35). Each commit that passes is pushed to `develop`.
@@ -305,6 +305,13 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     1,048,576, and Clang's limit applies to each evaluation separately. Chosen
     by the maintainer on 2027-01-01, over optimising the one evaluation (which
     might not be enough), reversing decision 37, or starting C99 with a flag.
+
+47. Compile time is not a concern unless it reaches hours. Seconds or minutes
+    for a large plugin are accepted, and are not optimised at the cost of the
+    checks or of anything else. Why: it is paid when building, never at run
+    time, and a project can keep a plugin behind one source file of its own.
+    The maintainer's ruling, 2027-01-02. The limits of decision 37 still hold:
+    they are about whether a plugin builds at all, not how long it takes.
 
 The header block, on every source file:
 
