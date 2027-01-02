@@ -42,29 +42,11 @@ replaying it (section 7):
    first (a node per prefix, then a `wrap` joining adjacent literals; see
    `COMPLETED.md`). A `wrap` whose count is a register would also have given a
    flat string without the quote leaf: a second case for the open question.
-   Where the work stands (2027-01-02): decision 55 (a `wrap` counted by a
-   register, and `add`) is the next thing to build, in the engine, the writer
-   and the checks, with tests from the design in `engine_test.cpp` and a
-   section in `docs/writing-a-plugin.md`; the design's sections on actions and
-   the writer need it too. Then declarations, of which nothing is written.
-   With decision 55 there is no wrapper node per block item: children are
-   counted in a frame register and the declaration, statement or type name
-   is wrapped at its end. The plan for decision 55, nothing of it written:
-   - `grammar.h`: `ActionKind::wrap_from` (kind in `arg`, register in
-     `value`) from `wrap(kind, Reg)`, and `ActionKind::add` from
-     `add(Reg, n)`. Every place that names `ActionKind::wrap` takes
-     `wrap_from` too: `is_tree_action`, the kind range check in `add_state`,
-     `check_kinds`, and the writer's `kinds`, `wrapped_kinds`, `fits`,
-     `token_of` and `write` (which passes the replayed register to `holds`).
-   - `engine.h`, `act`: `wrap_from` calls `sink.wrap(kind, count)` with the
-     register's value; `add` adds to the slot.
-   - A count of 0 at run time: to be settled from the code of `Tree::wrap`
-     and the writer's `Events::enter` and `holds`. Preferred: it makes an
-     empty node, so that the event always exists and the checks stay sound;
-     making no node would leave the writer with no event to choose by.
-   - Tests in `engine_test.cpp`, from this description: a list whose length
-     the input decides, wrapped by a counted register; a count of 0; the
-     write back; a compile-fail case if a check is added.
+   Where the work stands (2027-01-02): decision 55 is built and pushed (a
+   `wrap` counted by a register, and `add`; gates in `COMPLETED.md`). Next:
+   declarations, of which nothing is written. There is no wrapper node per
+   block item: children are counted in a frame register and the declaration,
+   statement or type name is wrapped at its end.
    Notes for whoever resumes:
    - Once the top level is a translation unit, `a = b;` at file scope is no
      longer C. The expression tests then wrap their input in a function body
@@ -485,8 +467,10 @@ All the maintainer's, 2027-01-01. Not reopened without asking.
     before every block item and external declaration (one more node per
     statement and declaration, and the declarator `(` of 6.7.5.3p11 left as a
     stated deviation). The writer replays the register, as it does for
-    `compare`. The engine, the writer and the compile-time checks change, with
-    their tests, before the C99 declarations start. Not yet built.
+    `compare`. Built: the count is in the wrap action's value with a bit that
+    marks a register, so a counted and a constant wrap of a kind are one event
+    to the checks and the writer. A count of 0 makes an empty node after the
+    last child; over 0xFFFFFFFF it takes all.
 
 The header block, on every source file:
 

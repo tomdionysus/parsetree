@@ -162,7 +162,9 @@ not have matched the written text; that belongs to tree editing.
 | `leaf(Kind::k)` | A leaf of kind `k` holding the state's text (it may be empty) |
 | `close()` | Closes the innermost open node |
 | `wrap(Kind::k, n)` | The open node's last `n` children, or all it has if fewer, become the children of a new node of kind `k`, which takes their place |
+| `wrap(Kind::k, r)` | The same, with the count the value of register `r` when the action runs |
 | `set(r, v)` | Sets register `r`, a `reg(i)` or a `frame(i)`, to `v` |
+| `add(r, v)` | Adds `v` to register `r` |
 | `capture(r)` | Sets register `r` to the state's text read as a decimal number |
 | `length(r)` | Sets register `r` to the length of the state's text |
 | `precedence(r)` | In an `Infix` state's `taken` arm: sets register `r` to the minimum precedence for the operator's right operand |
@@ -182,6 +184,18 @@ not have matched the written text; that belongs to tree editing.
   tokens, and reaches only the children of the node open now. The writer
   replays it when the tree's node of that kind ends and it has `n` children,
   or fewer and is its parent's first child.
+- A `wrap` counted by a register builds a node whose number of children the
+  input decides: a list, a declaration, anything known for what it is only at
+  its end. Count each child as it is made, with `add(r, 1)`, and wrap with
+  `wrap(K::list, r)`. Use a frame register where the thing nests: set it to 0
+  on the call, and count the returned node in the caller after the return. A
+  count of 0 makes an empty node after the last child; a count over 0xFFFFFFFF
+  takes all the children. The writer replays the register and checks the node
+  has that many children. `engine_test.cpp` has both forms (`lists`, `groups`).
+- A wrapped node has no event where it begins, only where it ends. The writer
+  cannot use it to tell two outcomes apart at its first child: something
+  before or in the first child must differ (a leaf for the opening bracket,
+  say).
 - Text the state consumed that no leaf holds is sent as a *literal*. An until's
   terminator is sent as a literal.
 - Registers are unsigned 64-bit, 0 to 255 of each sort. A `Take` reads its
@@ -345,7 +359,7 @@ above.
 | a symbol table number over 255 | Tables are 0 to 255 |
 | a compare state reads nothing, so it has no skip rule | Put the skip on the state before it |
 | a node kind outside 0 to 0xFFFE / an open, leaf or wrap names a kind the plugin's name table does not have | The enum and `KindNames` must agree |
-| a wrap of no children | `n` is at least 1 |
+| a wrap of no children | A constant `n` is at least 1 (a register may hold 0) |
 | `precedence_outside_taken` | A `precedence` action reads the operator an `Infix` state took: put it in that state's `taken` arm |
 | an operator's precedence over 0xFFFFFFFE | Use smaller precedences |
 | a kind that is wrapped is also opened or made a leaf | The writer knows a wrapped node by its kind: give it a kind of its own |

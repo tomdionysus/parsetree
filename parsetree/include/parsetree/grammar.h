@@ -46,7 +46,7 @@ struct KindNames;
 
 enum class StateKind : std::uint8_t { match, until, span, pattern, take, compare, infix };
 enum class MoveKind : std::uint8_t { go, call, ret, stop };
-enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length, wrap, precedence, declare, declare_from, lookup, scope_push, scope_pop };
+enum class ActionKind : std::uint8_t { open, close, leaf, set, capture, length, wrap, precedence, declare, declare_from, lookup, scope_push, scope_pop, add };
 
 // What a transition does before it moves.
 struct Action {
@@ -58,6 +58,9 @@ struct Action {
 namespace detail {
 // A frame register's number carries this bit; a global register's does not.
 inline constexpr std::uint32_t frame_bit = 0x100u;
+
+// A wrap whose count is a register's value carries this bit in its value, over the register's number.
+inline constexpr std::uint64_t count_in_register = std::uint64_t{1} << 32;
 
 // What capture stores: the decimal digits of the text, other bytes ignored, saturating at the maximum.
 constexpr std::uint64_t decimal(const unsigned char* p, std::uint32_t n) {
@@ -108,9 +111,18 @@ constexpr Action wrap(K kind, std::uint32_t count) {
   if (count == 0) configuration_error("a wrap of no children");
   return Action{ActionKind::wrap, static_cast<std::uint32_t>(kind), count};
 }
+// The count is the register's value when the action runs: 0 makes an empty node after the open node's last
+// child, and a value over 0xFFFFFFFF counts as that.
+template <class K>
+  requires std::is_enum_v<K>
+constexpr Action wrap(K kind, Reg count) {
+  return Action{ActionKind::wrap, static_cast<std::uint32_t>(kind), detail::count_in_register | count.index};
+}
 
-// The register actions: set a constant; capture the state's text as a decimal number; store its length.
+// The register actions: set a constant; add one; capture the state's text as a decimal number; store its
+// length.
 constexpr Action set(Reg r, std::uint64_t value) { return Action{ActionKind::set, r.index, value}; }
+constexpr Action add(Reg r, std::uint64_t value) { return Action{ActionKind::add, r.index, value}; }
 constexpr Action capture(Reg r) { return Action{ActionKind::capture, r.index, 0}; }
 constexpr Action length(Reg r) { return Action{ActionKind::length, r.index, 0}; }
 // In an infix state's taken arm: sets the register to the minimum precedence of the operator's right
@@ -771,8 +783,10 @@ constexpr void add_state(M& m, Cursor& at, std::uint32_t index) {
     for (const Action& a : arm.actions) {
       m.actions[at.action++] = a;
       if (a.kind == ActionKind::leaf) t.leaf = true;
-      if (a.kind == ActionKind::set || a.kind == ActionKind::capture || a.kind == ActionKind::length || a.kind == ActionKind::precedence)
+      if (a.kind == ActionKind::set || a.kind == ActionKind::add || a.kind == ActionKind::capture || a.kind == ActionKind::length ||
+          a.kind == ActionKind::precedence)
         note_register(m, a.arg);
+      if (a.kind == ActionKind::wrap && (a.value & count_in_register) != 0) note_register(m, static_cast<std::uint32_t>(a.value & 0x1FFu));
       precedence_outside_taken(a.kind == ActionKind::precedence && (T::kind != StateKind::infix || arm.outcome.tag != Tag::taken));
       if (a.kind == ActionKind::declare_from || a.kind == ActionKind::lookup) note_register(m, static_cast<std::uint32_t>(a.value));
       if (a.kind == ActionKind::capture || a.kind == ActionKind::length || a.kind == ActionKind::declare || a.kind == ActionKind::declare_from ||

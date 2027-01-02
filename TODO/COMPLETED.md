@@ -336,3 +336,15 @@ strings (6.4.5) with adjacent literals as one node, character constants
   (39 files, 38 formatted); `tools/ci.sh package`. GCC and the sanitizers: the
   hosted CI only, after the push.
 - The hosted CI passed on 5355774, all nine jobs.
+
+## A wrap counted by a register (decision 55, 2027-01-02)
+
+`wrap(kind, reg)` and `add(reg, value)` in the grammar, the engine and the
+writer; a count of 0 in the tree builder. Eight tests from the decision
+(`CountedWrap.*` in `engine_test.cpp`): a global count, a frame count over
+nested groups, a count of 0, a count over 32 bits, the event, the write back of
+every case, and the writer's refusal of a wrong count.
+
+- Laptop, Clang: `./build/parsetree_tests` 128 of 128; `tools/ci.sh check` and
+  `tools/ci.sh package` pass.
+- GCC and the sanitizers: not run before the push; the hosted CI is their gate.

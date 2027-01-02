@@ -495,6 +495,131 @@ TEST(Wrap, TheWriterRefusesAWrapOfTheWrongCount) {
   EXPECT_FALSE(write<sums::grammar>(tree, ws, out));
 }
 
+// A wrap counted by a register (decision 55): the number of children is the input's. Words separated by
+// commas; ";" wraps those since the last one in a c, "!" wraps all the root has in an a, and a "~" is a
+// child that is not counted.
+namespace lists {
+struct Start;
+struct Item;
+struct Sep;
+struct Start : Match {
+  static constexpr auto rule = match(on(";") >> wrap(K::c, reg(0)) >> go<Start>(), no_match >> go<Item>(), end >> stop());
+};
+struct Item : Span {
+  static constexpr auto rule = span(range('a', 'z'), matched >> leaf(K::word) >> add(reg(0), 1) >> go<Sep>(),
+                                    no_match >> leaf(K::missing) >> add(reg(0), 1) >> go<Sep>(), end >> leaf(K::missing) >> add(reg(0), 1) >> go<Sep>());
+};
+struct Sep : Match {
+  static constexpr auto rule = match(on(",") >> go<Item>(), on(";") >> wrap(K::c, reg(0)) >> set(reg(0), 0) >> go<Start>(),
+                                     on("!") >> set(reg(0), 0x100000000u) >> wrap(K::a, reg(0)) >> set(reg(0), 0) >> go<Start>(),
+                                     on("~") >> leaf(K::rest) >> go<Sep>(), no_match >> leaf(K::stray) >> stop(), end >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Start, Item, Sep>();
+}  // namespace lists
+
+// The same with the count in a frame register: "(" begins a group, itself a leaf b, and ")" wraps the
+// group's children in a c. A group inside a group counts as one child of the outer.
+namespace groups {
+struct Start;
+struct Elem;
+struct Word;
+struct Item;
+struct Inner;
+struct Outer;
+struct Start : Take {
+  static constexpr auto rule = take(0u, done >> set(frame(0), 0) >> call<Elem, Outer>(), end >> stop());
+};
+struct Elem : Match {
+  static constexpr auto rule = match(on("(") >> leaf(K::b) >> add(frame(0), 1) >> go<Item>(), no_match >> go<Word>(), end >> go<Word>());
+};
+struct Word : Span {
+  static constexpr auto rule =
+      span(range('a', 'z'), matched >> leaf(K::word) >> ret(), no_match >> leaf(K::missing) >> ret(), end >> leaf(K::missing) >> ret());
+};
+struct Item : Take {
+  static constexpr auto rule = take(0u, done >> set(frame(0), 0) >> call<Elem, Inner>(), end >> stop());
+};
+struct Inner : Match {
+  static constexpr auto rule = match(on(",") >> add(frame(0), 1) >> go<Item>(), on(")") >> add(frame(0), 1) >> wrap(K::c, frame(0)) >> ret(),
+                                     no_match >> leaf(K::stray) >> add(frame(0), 2) >> wrap(K::c, frame(0)) >> ret(),
+                                     end >> leaf(K::cut) >> add(frame(0), 2) >> wrap(K::c, frame(0)) >> ret());
+};
+struct Outer : Match {
+  static constexpr auto rule = match(on(",") >> set(frame(0), 0) >> call<Elem, Outer>(), no_match >> leaf(K::stray) >> stop(), end >> stop());
+};
+inline constexpr auto grammar = parsetree::grammar<K, Start, Elem, Word, Item, Inner, Outer>();
+}  // namespace groups
+
+template <const auto& G>
+std::string round_trip(std::string_view input) {
+  Workspace ws;
+  Tree tree;
+  EXPECT_TRUE(parse_tree<G>(input, ws, tree).completed()) << input;
+  std::string out;
+  EXPECT_TRUE(write<G>(tree, ws, out)) << input;
+  EXPECT_EQ(out, input);
+  return shape(tree, tree.root());
+}
+
+TEST(CountedWrap, WrapsAsManyChildrenAsTheRegisterHolds) {
+  EXPECT_EQ(round_trip<lists::grammar>("x;"), "root(c(word))");
+  EXPECT_EQ(round_trip<lists::grammar>("x,y,z;"), "root(c(word word word))");
+  EXPECT_EQ(round_trip<lists::grammar>("x,y;z;p,q,r,s;"), "root(c(word word) c(word) c(word word word word))");
+  EXPECT_EQ(round_trip<lists::grammar>("x,y"), "root(word word)");
+}
+
+TEST(CountedWrap, ACountOfNoneIsAnEmptyNode) {
+  EXPECT_EQ(round_trip<lists::grammar>(";"), "root(c())");
+  EXPECT_EQ(round_trip<lists::grammar>("x;;y,z;"), "root(c(word) c() c(word word))");
+}
+
+TEST(CountedWrap, AnEmptyNodeComesAfterTheLastChild) {
+  Tree tree;
+  TreeBuilder b(tree, "xy", 100);
+  b.leaf(static_cast<std::uint16_t>(K::word), 0, 1);
+  b.wrap(static_cast<std::uint16_t>(K::c), 0);
+  b.leaf(static_cast<std::uint16_t>(K::word), 1, 2);
+  b.finish(2);
+  EXPECT_EQ(shape(tree, tree.root()), "root(word c() word)");
+  const std::uint32_t c = tree[tree[tree.root()].first_child].next_sibling;
+  EXPECT_EQ(tree[c].flags, flag_wrapped);
+  EXPECT_EQ(tree[c].offset, 1u);
+  EXPECT_EQ(tree[c].length, 0u);
+}
+
+TEST(CountedWrap, AChildThatIsNotCountedPushesAnEarlierOneOut) { EXPECT_EQ(round_trip<lists::grammar>("x,y~;"), "root(word c(word rest))"); }
+
+TEST(CountedWrap, ACountOverThirtyTwoBitsTakesAll) {
+  EXPECT_EQ(round_trip<lists::grammar>("x,y;z!"), "root(a(c(word word) word))");
+  EXPECT_EQ(round_trip<lists::grammar>("x!y;"), "root(a(word) c(word))");
+}
+
+TEST(CountedWrap, IsAnEventWithTheCountTheRegisterHeld) {
+  EXPECT_EQ(recorded<lists::grammar>("x,y;"), "leaf3[0,1) lit[1,2) leaf3[2,3) lit[3,4) wrap2#2 ");
+  EXPECT_EQ(recorded<lists::grammar>("x!"), "leaf3[0,1) lit[1,2) wrap0#4294967295 ");
+}
+
+TEST(CountedWrap, AFrameRegisterCountsEachGroupApart) {
+  EXPECT_EQ(round_trip<groups::grammar>("x"), "root(word)");
+  EXPECT_EQ(round_trip<groups::grammar>("(x,y),z"), "root(c(b word word) word)");
+  EXPECT_EQ(round_trip<groups::grammar>("((x),y)"), "root(c(b c(b word) word))");
+  EXPECT_EQ(round_trip<groups::grammar>("(x,(y,z),w)"), "root(c(b word c(b word word) word))");
+  EXPECT_EQ(round_trip<groups::grammar>("(x,(y"), "root(c(b word c(b word cut) cut))");
+}
+
+TEST(CountedWrap, TheWriterRefusesACountTheRegisterDidNotHold) {
+  // "x,y;" with the c round the second word alone: the register held two.
+  Tree tree;
+  TreeBuilder b(tree, "x,y;", 100);
+  b.leaf(static_cast<std::uint16_t>(K::word), 0, 1);
+  b.leaf(static_cast<std::uint16_t>(K::word), 2, 3);
+  b.wrap(static_cast<std::uint16_t>(K::c), 1);
+  b.finish(4);
+  Workspace ws;
+  std::string out;
+  EXPECT_FALSE(write<lists::grammar>(tree, ws, out));
+}
+
 // Infix (the design, section 5): precedence climbing. An operand, then an infix state in the operand's
 // frame, whose minimum is frame(0). A taken operator calls for its right operand with the minimum it sets,
 // and on return the three are wrapped in a c.

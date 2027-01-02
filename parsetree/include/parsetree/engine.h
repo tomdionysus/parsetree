@@ -350,10 +350,17 @@ class Engine {
     } else if constexpr (a.kind == ActionKind::wrap) {
       static_assert(requires(Sink& k) { k.wrap(kind, std::uint32_t{}); }, "this grammar wraps, so its sink needs wrap(kind, count)");
       flush<T>(c, flushed);
-      c.sink.wrap(kind, static_cast<std::uint32_t>(a.value));
+      if constexpr ((a.value & detail::count_in_register) != 0) {
+        const std::uint64_t count = slot<static_cast<std::uint32_t>(a.value & 0x1FFu)>(c);
+        c.sink.wrap(kind, count > 0xFFFFFFFFu ? 0xFFFFFFFFu : static_cast<std::uint32_t>(count));
+      } else {
+        c.sink.wrap(kind, static_cast<std::uint32_t>(a.value));
+      }
       return !full(c);
     } else if constexpr (a.kind == ActionKind::set) {
       slot<a.arg>(c) = a.value;
+    } else if constexpr (a.kind == ActionKind::add) {
+      slot<a.arg>(c) += a.value;
     } else if constexpr (a.kind == ActionKind::precedence) {
       slot<a.arg>(c) = c.rhs;
     } else if constexpr (a.kind == ActionKind::capture) {

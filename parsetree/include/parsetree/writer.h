@@ -251,6 +251,10 @@ class Writer {
           slot(act.arg) = act.value;
           continue;
         }
+        if (act.kind == ActionKind::add) {
+          slot(act.arg) += act.value;
+          continue;
+        }
         if (act.kind == ActionKind::capture) {
           slot(act.arg) = detail::decimal(reinterpret_cast<const unsigned char*>(token.data()), static_cast<std::uint32_t>(token.size()));
           continue;
@@ -283,7 +287,12 @@ class Writer {
         }
         const Event next = events.peek();
         if (!fits(act, next)) return false;
-        if (act.kind == ActionKind::wrap && !holds(tree, next.node, act.value)) return false;
+        if (act.kind == ActionKind::wrap) {
+          // The count the parse had: the constant, or the register as replayed, over 0xFFFFFFFF as that.
+          const bool counted = (act.value & detail::count_in_register) != 0;
+          const std::uint64_t count = counted ? slot(static_cast<std::uint32_t>(act.value & 0x1FFu)) : act.value;
+          if (!holds(tree, next.node, count > 0xFFFFFFFFu ? 0xFFFFFFFFu : count)) return false;
+        }
         if (act.kind == ActionKind::leaf) {
           const std::string_view text = tree.text(next.node);
           out.append(text.data(), text.size());

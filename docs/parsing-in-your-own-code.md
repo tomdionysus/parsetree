@@ -133,6 +133,7 @@ const parsetree::Result r = parsetree::parse<grammar>(input, ws, sink);
 - When `full()` returns true, the parse stops with `Limit::nodes`.
 - A grammar that uses `wrap` sends `wrap(kind, count)`: the open node's last
   `count` children, or all it has if fewer, become the children of a new node.
+  A count of 0 is an empty node after the last child.
   A sink for such a grammar must have the method; the build says so if not.
 - In the tree, follow the links (`first_child`, `next_sibling`), not the array:
   the records are in the order the events made them, so a wrapped node (flag

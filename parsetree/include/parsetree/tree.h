@@ -91,13 +91,18 @@ class TreeBuilder {
   void literal(std::uint32_t, std::uint32_t) {}
   void trivia(std::uint32_t, std::uint32_t) {}
 
-  // The open node's last count children, or all it has if fewer, become the children of a new node.
+  // The open node's last count children, or all it has if fewer, become the children of a new node. A
+  // count of 0 makes an empty node after the last child.
   void wrap(std::uint16_t kind, std::uint32_t count) {
     std::vector<Node>& nodes = _tree._nodes;
     const std::uint32_t last = nodes[_open].length;
     if (last == none) {
       // Nothing to wrap: an empty node at the open node's start.
       append(kind, flag_wrapped, nodes[_open].offset, 0);
+      return;
+    }
+    if (count == 0) {
+      append(kind, flag_wrapped, nodes[last].offset + nodes[last].length, 0);
       return;
     }
     std::uint32_t first = last;
