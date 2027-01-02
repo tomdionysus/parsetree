@@ -49,7 +49,23 @@ replaying it (section 7):
    the writer need it too. Then declarations, of which nothing is written.
    With decision 55 there is no wrapper node per block item: children are
    counted in a frame register and the declaration, statement or type name
-   is wrapped at its end. Notes for whoever resumes:
+   is wrapped at its end. The plan for decision 55, nothing of it written:
+   - `grammar.h`: `ActionKind::wrap_from` (kind in `arg`, register in
+     `value`) from `wrap(kind, Reg)`, and `ActionKind::add` from
+     `add(Reg, n)`. Every place that names `ActionKind::wrap` takes
+     `wrap_from` too: `is_tree_action`, the kind range check in `add_state`,
+     `check_kinds`, and the writer's `kinds`, `wrapped_kinds`, `fits`,
+     `token_of` and `write` (which passes the replayed register to `holds`).
+   - `engine.h`, `act`: `wrap_from` calls `sink.wrap(kind, count)` with the
+     register's value; `add` adds to the slot.
+   - A count of 0 at run time: to be settled from the code of `Tree::wrap`
+     and the writer's `Events::enter` and `holds`. Preferred: it makes an
+     empty node, so that the event always exists and the checks stay sound;
+     making no node would leave the writer with no event to choose by.
+   - Tests in `engine_test.cpp`, from this description: a list whose length
+     the input decides, wrapped by a counted register; a count of 0; the
+     write back; a compile-fail case if a check is added.
+   Notes for whoever resumes:
    - Once the top level is a translation unit, `a = b;` at file scope is no
      longer C. The expression tests then wrap their input in a function body
      (`void f(void) { ... }`) and render the compound statement's children; one
