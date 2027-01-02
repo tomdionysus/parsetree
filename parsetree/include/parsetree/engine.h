@@ -333,7 +333,7 @@ class Engine {
     constexpr std::uint32_t F = G.frame_registers;
     // A call saves the frame before its actions run, so that they set the frame of the state called.
     if constexpr (t.move == MoveKind::call && F > 0) {
-      if (c.depth < c.depth_limit) std::copy(c.f.begin(), c.f.end(), c.frames + std::size_t{c.depth} * F);
+      if (c.depth < c.depth_limit) std::copy_n(c.f.data(), F, c.frames + std::size_t{c.depth} * F);
     }
     bool flushed = false;
     if (!actions<T>(c, flushed, std::make_index_sequence<G.transitions[T].action_count>{})) return stop_state;
@@ -350,7 +350,7 @@ class Engine {
     } else if constexpr (t.move == MoveKind::ret) {
       if (c.depth == 0) return stop_state;
       --c.depth;
-      if constexpr (F > 0) std::copy(c.frames + std::size_t{c.depth} * F, c.frames + std::size_t{c.depth + 1} * F, c.f.begin());
+      if constexpr (F > 0) std::copy_n(c.frames + std::size_t{c.depth} * F, F, c.f.data());
       return c.returns[c.depth];
     } else {
       return stop_state;

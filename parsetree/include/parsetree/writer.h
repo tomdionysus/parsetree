@@ -228,7 +228,7 @@ class Writer {
         scur += static_cast<std::uint32_t>(k.size());
       }
 
-      if (F > 0 && t.move == MoveKind::call && depth < depth_limit) std::copy(f.begin(), f.end(), frames + std::size_t{depth} * F);
+      if (F > 0 && t.move == MoveKind::call && depth < depth_limit) std::copy_n(f.data(), F, frames + std::size_t{depth} * F);
       const std::string_view token = t.reads_token ? token_of(st, o, key, t, events) : std::string_view{};
       bool moved = false;
       for (std::uint32_t a = t.actions; a < t.actions + t.action_count; ++a) {
@@ -276,7 +276,7 @@ class Writer {
           s = N;
         } else {
           --depth;
-          if (F > 0) std::copy(frames + std::size_t{depth} * F, frames + std::size_t{depth + 1} * F, f.begin());
+          if (F > 0) std::copy_n(frames + std::size_t{depth} * F, F, f.data());
           s = returns[depth];
         }
       } else {
